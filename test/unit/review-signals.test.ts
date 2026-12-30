@@ -80,3 +80,26 @@ test('Bitbucket: build statuses, inline comments not resolved, open tasks and pa
   assert.equal((await read({ '/pullrequests/1': { task_count: 1, participants: [{ state: 'changes_requested' }] } })).threads, 'open');
   assert.equal((await read({ '/pullrequests/1': { participants: [{ state: 'changes_requested' }] } })).changesRequested, true);
 });
+
+test('a reply after my own words in an open thread is reported, on every platform', async () => {
+  const gitlab = (discussions: unknown, reviewers: unknown = []) =>
+    createGitlabSourceControl(deps({ '/merge_requests/1': { sha: HEAD, head_pipeline: null }, '/user': { username: 'lee' }, '/discussions': discussions, '/reviewers': reviewers }), { baseUrl: 'http://gitlab.test' } as never).reviewSignals(repo('gitlab'), 1, HEAD);
+  const note = (username: string, over: object = {}) => ({ author: { username }, resolvable: true, resolved: false, ...over });
+  assert.equal((await gitlab([{ notes: [note('Lee'), note('ines')] }])).repliedToMe, true);
+  assert.equal((await gitlab([{ notes: [note('lee'), note('ines'), note('lee')] }])).repliedToMe, undefined, 'I spoke last');
+  assert.equal((await gitlab([{ notes: [note('ines'), note('tom')] }])).repliedToMe, undefined, 'not my thread');
+  assert.equal((await gitlab([{ notes: [note('lee', { resolved: true }), note('ines')] }])).repliedToMe, undefined, 'resolved');
+  assert.equal((await gitlab([{ notes: [note('lee'), note('ines', { system: true })] }])).repliedToMe, undefined, 'a system note is not a reply');
+  assert.deepEqual((await gitlab([], [{ user: { username: 'dana' }, state: 'review_started' }, { user: { username: 'tom' }, state: 'unreviewed' }])).reviewing, ['dana']);
+
+  const comment = (id: number, login: string, in_reply_to_id?: number) => ({ id, user: { login }, ...(in_reply_to_id === undefined ? {} : { in_reply_to_id }) });
+  const mine = { '/user': { login: 'Lee' } };
+  assert.equal((await github({ ...mine, '/pulls/1/comments': [comment(1, 'lee'), comment(2, 'ines', 1)] })).repliedToMe, true);
+  assert.equal((await github({ ...mine, '/pulls/1/comments': [comment(1, 'lee'), comment(2, 'ines')] })).repliedToMe, undefined);
+
+  const bb = (values: unknown[]) =>
+    createBitbucketCloudSourceControl(deps({ '/user': { account_id: 'me' }, '/pullrequests/1': { task_count: 0, participants: [] }, '/statuses': { values: [] }, '/comments': { values } })).reviewSignals(repo('bitbucket-cloud'), 1, HEAD);
+  const on = { inline: { path: 'a.js' } };
+  assert.equal((await bb([{ id: 1, user: { account_id: 'me' }, ...on }, { id: 2, user: { account_id: 'x' }, parent: { id: 1 }, ...on }])).repliedToMe, true);
+  assert.equal((await bb([{ id: 1, user: { account_id: 'me' }, ...on, resolution: {} }, { id: 2, user: { account_id: 'x' }, parent: { id: 1 }, ...on }])).repliedToMe, undefined);
+});

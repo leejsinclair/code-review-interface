@@ -329,6 +329,7 @@ export async function startWorkbench(t: AfterHook, options: WorkbenchOptions = {
   const { createInterrogation } = await import('../../src/core/interrogation.ts');
   const { createSummaries } = await import('../../src/core/summaries.ts');
   const { createRiskService } = await import('../../src/core/risk-service.ts');
+  const { summariseReport } = await import('../../src/core/pull-facts.ts');
   const { createRiskRoutes } = await import('../../src/server/routes/risk.ts');
   const { createSpecContextService } = await import('../../src/core/spec-context.ts');
   const { createSpecContextRoutes } = await import('../../src/server/routes/spec-context.ts');
@@ -513,10 +514,7 @@ export async function startWorkbench(t: AfterHook, options: WorkbenchOptions = {
       events,
       aiProviders: registeredAiProviders(),
       // As src/main.ts does, so Home knows an open review's class.
-      highestRisk: (sessionId: string, snapshotId: string) => {
-        const counts = risk.getReport(sessionId, snapshotId)?.counts;
-        return counts === undefined ? undefined : (['critical', 'elevated', 'normal', 'low'] as const).find((c) => counts[c] > 0);
-      },
+      classed: (sessionId: string, snapshotId: string) => summariseReport(risk.getReport(sessionId, snapshotId), store.listChangedFiles(snapshotId)),
       onSnapshotStored: (sessionId: string, snapshotId: string) => {
         risk.onSnapshotStored(sessionId, snapshotId);
         specContext.onSnapshotStored(sessionId, snapshotId);

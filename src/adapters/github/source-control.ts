@@ -4,7 +4,7 @@
 // `refs/pull/<n>/head` (R10).
 
 import { decisionsAcross } from '../my-decisions.ts';
-import { readSignals, worstCheck } from '../signals.ts';
+import { answered, readSignals, worstCheck } from '../signals.ts';
 import { AdapterError, type AdapterDeps, type AdapterDescriptor, type SignInCheck } from '../../contracts/shared.ts';
 import type {
   ChangedFileInfo,
@@ -83,6 +83,8 @@ function toPullRequest(raw: Json): PullRequestInfo {
     updatedAt: iso(raw.updated_at),
     draft: raw.draft === true,
     labels: Array.isArray(raw.labels) ? raw.labels.map((l) => str(obj(l).name)) : [],
+    ...(Array.isArray(raw.requested_reviewers) ? { reviewers: raw.requested_reviewers.map((r) => str(obj(r).login)) } : {}),
+    ...(Array.isArray(raw.requested_teams) ? { reviewerTeams: raw.requested_teams.map((t) => str(obj(t).name)) } : {}),
     // A deleted fork leaves `head.repo` null.
     fromFork: str(obj(obj(raw.head).repo).full_name).toLowerCase() !== str(obj(obj(raw.base).repo).full_name).toLowerCase(),
   };
@@ -262,6 +264,8 @@ export function createGithubSourceControl(deps: AdapterDeps): SourceControlProvi
     async reviewSignals(repo, number, headCommit) {
       const base = `${API}/repos/${repoPath(repo)}`;
       const commit = `${base}/commits/${encodeURIComponent(headCommit)}`;
+      let read: Promise<Json[]> | undefined;
+      const comments = (): Promise<Json[]> => (read ??= getPages(`${base}/pulls/${number}/comments?per_page=100`));
       return readSignals({
         async checks() {
           const runs = async (): Promise<Json[]> => {
@@ -283,9 +287,15 @@ export function createGithubSourceControl(deps: AdapterDeps): SourceControlProvi
         },
         // REST has no resolved flag on a review comment (only GraphQL does, and reads here are GET only, VIII.3).
         async threads() {
-          const comments = await getJson(`${base}/pulls/${number}/comments?per_page=1`);
-          if (!Array.isArray(comments)) throw new AdapterError('unavailable', GITHUB_ID);
-          return comments.length === 0 ? 'none' : 'unclear';
+          return (await comments()).length === 0 ? 'none' : 'unclear';
+        },
+        async repliedToMe() {
+          const threads = new Map<string, string[]>();
+          for (const c of await comments()) {
+            const id = String(c.in_reply_to_id ?? c.id);
+            threads.set(id, [...(threads.get(id) ?? []), str(obj(c.user).login)]);
+          }
+          return threads.size > 0 && answered(threads.values(), await myLogin());
         },
         async changesRequested() {
           const latest = new Map<string, string>();

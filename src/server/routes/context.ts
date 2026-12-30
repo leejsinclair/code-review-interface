@@ -83,7 +83,7 @@ export type ContextRouteDeps = {
   /** The last good pull request list per repository, shared with the review actions so an approval updates it. */
   pullCache?: PullCache;
   /** The highest risk class in a snapshot, for ordering Home's review queue; undefined when not classified. */
-  highestRisk?: (sessionId: string, snapshotId: string) => RiskClass | undefined;
+  classed?: (sessionId: string, snapshotId: string) => Pick<SessionSummary, 'highestRisk' | 'toRead'>;
   /** The review actions of a session, shared with the review-action routes; without it there is no quick approval. */
   actionsFor?: (sessionId: string) => Promise<ReviewActions>;
 };
@@ -201,7 +201,7 @@ export function createContextRoutes(deps: ContextRouteDeps): RouteModule<Views> 
     ...(deps.pullCache === undefined ? {} : { pullCache: deps.pullCache }),
     availability: (repo) => deps.workspace.availability(repo),
     pullRequestUrl,
-    ...(deps.highestRisk === undefined ? {} : { highestRisk: deps.highestRisk }),
+    ...(deps.classed === undefined ? {} : { classed: deps.classed }),
     onPlatformError: (error) => signIns.noteFailure(error),
     ...(deps.onSnapshotStored === undefined ? {} : { onSnapshotStored: deps.onSnapshotStored }),
     ...(deps.onSnapshot === undefined ? {} : { onSnapshot: deps.onSnapshot }),

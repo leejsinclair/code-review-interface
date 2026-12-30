@@ -72,7 +72,7 @@ export type SessionsDeps = {
   /** The pull request's page on the configured platform, or undefined when it cannot be built now. */
   pullRequestUrl?: (repo: RepoRef, prNumber: number) => string | undefined;
   /** The highest risk class in a snapshot, or undefined when its files are not classified yet. Never throws. */
-  highestRisk?: (sessionId: string, snapshotId: string) => RiskClass | undefined;
+  classed?: (sessionId: string, snapshotId: string) => Pick<SessionSummary, 'highestRisk' | 'toRead'>;
   /** A snapshot and its changed files were just stored, with or without a workspace (rule-based risk classes, RR-1). */
   onSnapshotStored?: (sessionId: string, snapshotId: string) => void;
   /** A snapshot with an isolated workspace was taken (its summaries can be queued). */
@@ -433,8 +433,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
     if (!availability.available) out.repositoryReason = availability.reason;
     const webUrl = deps.pullRequestUrl?.({ platform: session.pr.repo.platform, id: session.pr.repo.identifier }, session.pr.number);
     if (webUrl !== undefined) out.webUrl = webUrl;
-    const risk = deps.highestRisk?.(sessionId, latest.id);
-    if (risk !== undefined) out.highestRisk = risk;
+    Object.assign(out, deps.classed?.(sessionId, latest.id));
     return out;
   };
 
@@ -539,6 +538,10 @@ export function createSessions(deps: SessionsDeps): Sessions {
               if (pr.draft !== undefined) summary.draft = pr.draft;
               if (pr.labels !== undefined) summary.labels = pr.labels;
               if (pr.fromFork !== undefined) summary.fromFork = pr.fromFork;
+              if (pr.reviewers !== undefined || pr.reviewerTeams !== undefined) {
+                const asked = pr.reviewers ?? [];
+                summary.requestedFrom = { me: asked.some((r) => sameHandle(r, me)), others: asked.filter((r) => !sameHandle(r, me)), teams: pr.reviewerTeams ?? [] };
+              }
               const session = sessionFor(repo, pr.number);
               if (session !== null) summary.sessionId = session.id;
               pulls.push(summary);

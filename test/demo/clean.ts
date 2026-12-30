@@ -1,4 +1,4 @@
-// `npm run gitlab:demo:clean` (008 US2; FR-008): removes the demo subgroup, its projects and the two demo users, and
+// `npm run gitlab:demo:clean` (008 US2; FR-008): removes the demo subgroup, its projects and the demo users, and
 // nothing else. `prwb-demo` itself stays: GitLab cannot permanently remove a top-level group (R2).
 
 import { demoUsers } from './scenarios.ts';

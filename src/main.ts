@@ -17,6 +17,7 @@ import { CONFIG_FILE_NAME, loadConfig, validateConfig } from './config.ts';
 import { createInterrogation } from './core/interrogation.ts';
 import { createLanes } from './core/lanes.ts';
 import { createSpecContextService, type SpecContextEnvironment } from './core/spec-context.ts';
+import { summariseReport } from './core/pull-facts.ts';
 import { createRiskService } from './core/risk-service.ts';
 import { sweepWorkspaces } from './core/recovery.ts';
 import { createSummaries } from './core/summaries.ts';
@@ -181,13 +182,11 @@ export async function startWorkbench(options: WorkbenchOptions = {}): Promise<Ru
     },
     onRefreshed: specContext.onRefreshed,
     // The effective class (rules, AI, overrides) of the riskiest file, so Home can put risky reviews first.
-    highestRisk: (sessionId, snapshotId) => {
+    classed: (sessionId, snapshotId) => {
       try {
-        const counts = risk.getReport(sessionId, snapshotId)?.counts;
-        if (counts === undefined) return undefined;
-        return (['critical', 'elevated', 'normal', 'low'] as const).find((c) => counts[c] > 0);
+        return summariseReport(risk.getReport(sessionId, snapshotId), store.listChangedFiles(snapshotId));
       } catch {
-        return undefined;
+        return {};
       }
     },
     onClose: (sessionId) => lanes.close(sessionId),

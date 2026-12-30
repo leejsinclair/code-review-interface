@@ -3,6 +3,7 @@
 // Nothing here talks to GitLab.
 
 import type { FakeConfig } from '../helpers/fake-ai-cli.ts';
+import { billingBase, billingMore, moreProjects, storefrontBase, storefrontMore } from './queue.ts';
 
 export const DEMO_PARENT = 'prwb-demo';
 export const DEMO_GROUP = `${DEMO_PARENT}/acme`;
@@ -10,11 +11,11 @@ export const DEMO_USER_PREFIX = 'demo';
 export const VIEWPORT = { width: 1440, height: 900 };
 export const COLOR_SCHEME = 'light';
 
-export type Role = 'reviewer' | 'author';
+export type Role = 'reviewer' | 'author' | 'priya' | 'tom';
 export type DemoUser = { role: Role; username: string; name: string; email: string };
 
 export function demoUsers(prefix: string = DEMO_USER_PREFIX): DemoUser[] {
-  return (['reviewer', 'author'] as const).map((role) => ({
+  return (['reviewer', 'author', 'priya', 'tom'] as const).map((role) => ({
     role,
     username: `${prefix}-${role}`,
     name: `Demo ${role[0]?.toUpperCase()}${role.slice(1)}`,
@@ -35,7 +36,16 @@ export type DemoMergeRequest = {
   approvedBy?: Role;
   /** The pipeline result, set as a commit status. */
   checks?: 'success' | 'failed';
-  scenario: ScenarioId;
+  /** Who opened it; `author` when left out. */
+  author?: Role;
+  /** The branch it merges into; `main` when left out. One that is no other merge request's branch is made from main. */
+  target?: string;
+  labels?: string[];
+  /** Working days since its last activity in the screenshots. GitLab cannot backdate one, so screenshots.ts does. */
+  quietDays?: number;
+  /** What it shows, when no scenario names it. */
+  purpose?: string;
+  scenario?: ScenarioId;
 };
 export type DemoIssue = { title: string; description: string };
 export type DemoProject = { path: string; description: string; baseFiles: Record<string, string>; issues: DemoIssue[]; mergeRequests: DemoMergeRequest[] };
@@ -252,6 +262,7 @@ const storefront: DemoProject = {
     'package-lock.json': LOCK('3.23.8'),
     'src/cart/types.ts': text('export type CartLine = { sku: string; unitCents: number; quantity: number };'),
     'src/cart/total.ts': TOTAL_BASE,
+    ...storefrontBase,
   },
   issues: [
     {
@@ -319,6 +330,7 @@ const storefront: DemoProject = {
       checks: 'success',
       scenario: 'quick-approval',
     },
+    ...storefrontMore(6),
   ],
 };
 
@@ -327,7 +339,7 @@ const storefront: DemoProject = {
 const billingApi: DemoProject = {
   path: 'billing-api',
   description: 'Demo billing service for the PR Review Workbench screenshots.',
-  baseFiles: { 'README.md': text('# Billing API', '', 'Invoices for the demo storefront.') },
+  baseFiles: { 'README.md': text('# Billing API', '', 'Invoices for the demo storefront.'), ...billingBase },
   issues: [],
   mergeRequests: [
     {
@@ -351,10 +363,19 @@ const billingApi: DemoProject = {
       },
       scenario: 'second-repo',
     },
+    ...billingMore(1),
   ],
 };
 
-export const projects: readonly DemoProject[] = [storefront, billingApi];
+export const projects: readonly DemoProject[] = [storefront, billingApi, ...moreProjects];
+
+/** A commit pushed to !3 while the screenshots run, after its review was opened, so Home has one with new commits. */
+export const FOLLOW_UP = {
+  project: 'storefront',
+  mergeRequest: 3,
+  message: 'Refuse a code the shopper already used',
+  files: { 'src/cart/used-codes.ts': text('/** Whether this shopper already used the code. */', 'export const alreadyUsed = (used: ReadonlySet<string>, code: string): boolean => used.has(code);') },
+};
 
 export const scenarios: readonly DemoScenario[] = [
   { id: 'critical-risk', project: 'storefront', sourceBranch: 'add-session-tokens', purpose: 'Critical files (authentication and a migration) next to an ordinary change and a generated file' },
@@ -442,6 +463,8 @@ export type DemoView = {
   route: (sessionId: string) => string;
   actions?: readonly ({ fill: string; text: string } | { click: string })[];
   ready: string;
+  /** A taller window than VIEWPORT, for a view that is mostly below the fold. */
+  height?: number;
   /** Captures this element instead of the window. */
   clip?: string;
   /** Clicked in order after the capture, to leave the demo as it was. */
@@ -455,8 +478,12 @@ export const ASK_QUESTION = 'Is the session token compared in constant time?';
 /** !1's row on Home, found by title because GitLab may have numbered it differently. */
 const SESSION_ROW = '[data-testid^="pr-item-"]:has-text("Add session tokens and sessions table")';
 
+const LARGE_ROW = '[data-testid^="pr-item-"]:has-text("Move storefront to the new component library")';
+const LOCKFILE_ROW = '[data-testid^="pr-item-"]:has-text("Refresh the zod lockfile entry")';
+const CHARGE_ROW = '[data-testid^="pr-item-"]:has-text("Fix double charge on retried payments")';
+
 export const views: readonly DemoView[] = [
-  { name: 'review-queue', file: 'review-queue.png', project: '', route: () => '#/', ready: '[data-testid="quick-approve"]', ai: QUIET, alt: 'Home screen with open merge requests in priority tiers: one lockfile change in Quick approvals with an Approve button, and the rest in Important with the reason each is there' },
+  { name: 'review-queue', file: 'review-queue.png', project: '', route: () => '#/', height: 2150, ready: '[data-testid="quick-approve"]', ai: QUIET, alt: 'Home screen with 17 open merge requests from four repositories in priority tiers. Urgent has a security fix, a release fix and an upgrade that others are built on, then the ones with no activity for two working days. Quick approvals and Important follow, each row with its reason' },
   {
     name: 'review-in-list',
     file: 'review-in-list.png',
@@ -469,14 +496,36 @@ export const views: readonly DemoView[] = [
     alt: 'A merge request open in its row on Home: its Critical files listed first, the session token diff with the matching test beside it, and the review decision below',
   },
   {
+    name: 'very-large',
+    file: 'very-large.png',
+    project: '',
+    route: () => '#/',
+    actions: [{ click: `${LARGE_ROW} [data-testid="open-review"]` }, { click: `${LARGE_ROW} [data-testid="reading-file-src/checkout/payment-form.tsx"]` }],
+    ready: `${LARGE_ROW}:has([data-testid="matching-test"] table) [data-testid="decision-approve"]:enabled`,
+    clip: LARGE_ROW,
+    ai: QUIET,
+    alt: 'A merge request of 303 files open in its row: two Critical files to read first, the payment form beside its changed test, and the other 301 files closed',
+  },
+  {
+    name: 'approve-check',
+    file: 'approve-check.png',
+    project: '',
+    route: () => '#/',
+    actions: [{ click: `${CHARGE_ROW} [data-testid="open-review"]` }, { click: `${CHARGE_ROW} [data-testid="decision-approve"]` }],
+    ready: `${CHARGE_ROW} [data-testid="approve-check"]`,
+    clip: CHARGE_ROW,
+    ai: QUIET,
+    alt: 'Approve pressed on an urgent payment fix with its Critical file unread: the workbench names the file and offers to keep reading or approve anyway',
+  },
+  {
     name: 'quick-approvals',
     file: 'quick-approvals.png',
     project: '',
     route: () => '#/',
-    actions: [{ click: '[data-testid="quick-approve"]' }],
-    ready: '[data-testid="quick-withdraw"]',
+    actions: [{ click: `${LOCKFILE_ROW} [data-testid="quick-approve"]` }],
+    ready: `${LOCKFILE_ROW} [data-testid="quick-withdraw"]`,
     clip: '[data-testid="triage-tier-quick"]',
-    undo: ['[data-testid="quick-withdraw"]'],
+    undo: [`${LOCKFILE_ROW} [data-testid="quick-withdraw"]`],
     ai: QUIET,
     alt: 'Quick approvals lane after approving a lockfile change, with the Approved badge, a Withdraw button and Clear finished rows',
   },

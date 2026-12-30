@@ -217,6 +217,8 @@ export type PullSummary = {
   labels?: string[];
   /** True when the source branch lives in another repository. */
   fromFork?: boolean;
+  /** Who was asked to review, seen from the signed-in reviewer. Absent when the platform's list does not say. */
+  requestedFrom?: { me: boolean; others: string[]; teams: string[] };
   /** Present when a session exists. */
   sessionId?: string;
   /** The pull request's head commit as the list reports it. It may be an abbreviated prefix of the full sha; compare by prefix, not equality. */
@@ -224,6 +226,9 @@ export type PullSummary = {
   /** The pull request's page on the platform, opened in a new browser tab. */
   webUrl?: string;
 };
+
+/** Files to read first, with their changed lines: Critical (must) and Elevated (should). */
+export type ToRead = { must: { files: number; lines: number }; should: { files: number; lines: number } };
 
 /** What Home learns about one listed pull request after the list has loaded (specs/010-quick-approvals). */
 export type PullFacts = {
@@ -235,6 +240,8 @@ export type PullFacts = {
   files: number;
   linesAdded: number;
   linesRemoved: number;
+  /** What the rules class Critical and Elevated. Absent when the changed lines could not be read. */
+  toRead?: ToRead;
   /** Rules that applied, with the number of files each applied to. */
   rules: { id: string; files: number }[];
   /** Files no rule matched. */
@@ -284,6 +291,8 @@ export type SessionSummary = {
   webUrl?: string;
   /** The highest risk class of any file in the latest snapshot; absent until the files are classified. */
   highestRisk?: RiskClass;
+  /** The same files counted: with the AI's view and the reviewer's overrides, where the list only has the rules. */
+  toRead?: ToRead;
 };
 
 export type IssueOrigin = 'branch' | 'title' | 'description';

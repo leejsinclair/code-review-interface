@@ -104,8 +104,10 @@ async function seedProject(admin: GitlabAdmin, as: (role: Role) => GitlabAdmin, 
   }
 
   for (const m of project.mergeRequests) {
-    if (!(await branchExists(admin, p.id, m.sourceBranch))) await repo.push(m.sourceBranch, 'main', m.files, m.title);
-    const purpose = scenarios.filter((s) => s.project === project.path && s.sourceBranch === m.sourceBranch).map((s) => s.purpose).join('; ');
+    const target = m.target ?? 'main';
+    if (!(await branchExists(admin, p.id, target))) await admin.call('POST', `/projects/${p.id}/repository/branches?branch=${encodeURIComponent(target)}&ref=main`);
+    if (!(await branchExists(admin, p.id, m.sourceBranch))) await repo.push(m.sourceBranch, target, m.files, m.title);
+    const purpose = scenarios.filter((s) => s.project === project.path && s.sourceBranch === m.sourceBranch).map((s) => s.purpose).join('; ') || (m.purpose ?? '');
     const mr = report(
       'merge_request',
       `${fullPath}:${m.sourceBranch}`,
@@ -115,8 +117,8 @@ async function seedProject(admin: GitlabAdmin, as: (role: Role) => GitlabAdmin, 
           // Just after a push GitLab can still say the source branch does not exist; retry that refusal only.
           until(
             () =>
-              as('author')
-                .call('POST', `/projects/${p.id}/merge_requests`, { source_branch: m.sourceBranch, target_branch: 'main', title: m.title, description: m.description })
+              as(m.author ?? 'author')
+                .call('POST', `/projects/${p.id}/merge_requests`, { source_branch: m.sourceBranch, target_branch: target, title: m.title, description: m.description, ...(m.labels === undefined ? {} : { labels: m.labels.join(',') }) })
                 .catch((error: Error) => (/ failed: 400 .*does not exist/.test(error.message) ? null : Promise.reject(error))),
             `${m.sourceBranch} to be accepted as a merge request source`,
           ),

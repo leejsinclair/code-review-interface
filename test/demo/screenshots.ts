@@ -9,13 +9,14 @@
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { Page } from 'playwright';
+import { workingDaysBetween } from '../../src/ui/state/triage.ts';
 import { useBrowser } from '../helpers/browser.ts';
 import type { LiveWorkbench, WorkbenchOptions } from '../helpers/fake-ai-cli.ts';
 import { createAfterHooks, type AfterHooks } from './after-hooks.ts';
-import { COLOR_SCHEME, DEMO_GROUP, VIEWPORT, demoUsers, projects, views, type DemoView } from './scenarios.ts';
+import { COLOR_SCHEME, DEMO_GROUP, FOLLOW_UP, VIEWPORT, demoUsers, projects, views, type DemoView } from './scenarios.ts';
 import { demoTarget } from './seed.ts';
 
 const run = promisify(execFile);
@@ -69,6 +70,53 @@ async function cloneDemo(baseUrl: string, token: string, base: string, home: str
   }
 }
 
+const HOUR = 3_600_000;
+
+/**
+ * GitLab dates a merge request's last activity itself, so every one here is as fresh as the seed. This answers with the
+ * time `quietDays` working days before `now` instead, for the demo's own merge requests only.
+ */
+export function stagedActivity(inner: typeof fetch, now: number): typeof fetch {
+  const quiet = new Map<string, number>(projects.flatMap((p) => p.mergeRequests.map((m) => [`${DEMO_GROUP}/${p.path}:${m.sourceBranch}`, m.quietDays ?? 0] as const)));
+  const at = (days: number): string => {
+    let time = now - HOUR;
+    while (workingDaysBetween(time, now) < days) time -= HOUR;
+    return new Date(time).toISOString();
+  };
+  const dated = (raw: unknown): unknown => {
+    if (Array.isArray(raw)) return raw.map(dated);
+    if (raw === null || typeof raw !== 'object' || !('source_branch' in raw)) return raw;
+    const mr = raw as { source_branch: string; references?: { full?: string } };
+    const days = quiet.get(`${(mr.references?.full ?? '').split('!')[0]}:${mr.source_branch}`);
+    return days === undefined ? raw : { ...mr, updated_at: at(days) };
+  };
+  return async (input, init) => {
+    const response = await inner(input, init);
+    const url = String(input instanceof Request ? input.url : input);
+    if (!response.ok || !/\/merge_requests(\/\d+)?(\?|$)/.test(url)) return response;
+    return new Response(JSON.stringify(dated(await response.json())), { status: response.status, headers: response.headers });
+  };
+}
+
+/** Pushes FOLLOW_UP from the reviewer's clone; `hooks` puts the branch back as the seed left it. */
+async function pushFollowUp(hooks: AfterHooks, clone: string, home: string): Promise<void> {
+  const branch = projects.find((p) => p.path === FOLLOW_UP.project)?.mergeRequests.find((m) => m.iid === FOLLOW_UP.mergeRequest)?.sourceBranch as string;
+  const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' };
+  const work = join(home, 'follow-up');
+  const git = async (...args: string[]): Promise<string> => (await run('git', ['-C', work, ...args], { env })).stdout.trim();
+  const origin = (await run('git', ['-C', clone, 'remote', 'get-url', 'origin'], { env })).stdout.trim();
+  await run('git', ['clone', '--quiet', '--branch', branch, origin, work], { env });
+  const before = await git('rev-parse', 'HEAD');
+  for (const [path, content] of Object.entries(FOLLOW_UP.files)) {
+    await mkdir(dirname(join(work, path)), { recursive: true });
+    await writeFile(join(work, path), content);
+  }
+  await git('add', '--all');
+  await git('-c', 'user.name=Demo Author', '-c', 'user.email=demo-author@prwb.invalid', 'commit', '--quiet', '-m', FOLLOW_UP.message);
+  hooks.after(() => git('push', '--quiet', '--force', 'origin', `${before}:refs/heads/${branch}`));
+  await git('push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`);
+}
+
 async function main(): Promise<boolean> {
   const { admin } = await demoTarget();
   const reviewer = demoUsers().find((u) => u.role === 'reviewer');
@@ -105,7 +153,7 @@ async function main(): Promise<boolean> {
         oldest = Math.min(oldest, Date.parse(mr.created_at));
       }
     }
-    const now = new Date(oldest + 3_600_000).toISOString();
+    const now = new Date(oldest + HOUR).toISOString();
 
     const credential = { secret: pat.token as string, scheme: 'bearer' as const, scope: 'write' as const };
     const b = await useBrowser(
@@ -117,22 +165,27 @@ async function main(): Promise<boolean> {
           issueTracker: { platform: 'gitlab-issues', site: admin.baseUrl },
           credentials: { gitlab: credential, 'gitlab-issues': credential },
           clonePath: join(base, 'storefront'),
-          fetch,
+          fetch: stagedActivity(fetch, Date.parse(now)),
         },
       }),
     );
 
     await mkdir(OUT, { recursive: true });
     const failed: string[] = [];
+    let followed = false;
     // Home is captured last, so it shows the sessions the other views opened.
     for (const view of [...views].sort((x, y) => Number(x.mergeRequest === undefined) - Number(y.mergeRequest === undefined))) {
+      if (view.mergeRequest === undefined && !followed) {
+        followed = true;
+        await pushFollowUp(hooks, join(base, FOLLOW_UP.project), home);
+      }
       await b.bench.fake?.configure(view.ai);
       let sessionId = '';
       if (view.mergeRequest !== undefined) {
         const iid = iids.get(`${view.project}!${view.mergeRequest}`) as number;
         sessionId = (await b.bench.startSession(iid, `${DEMO_GROUP}/${view.project}`))['sessionId'] as string;
       }
-      const page = await b.openPage(view.route(sessionId), { ...VIEWPORT, colorScheme: COLOR_SCHEME, now });
+      const page = await b.openPage(view.route(sessionId), { ...VIEWPORT, ...(view.height === undefined ? {} : { height: view.height }), colorScheme: COLOR_SCHEME, now });
       try {
         for (const action of view.actions ?? []) {
           if ('fill' in action) await page.locator(action.fill).fill(action.text);

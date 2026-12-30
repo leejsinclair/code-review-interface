@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { COLOR_SCHEME, DEMO_GROUP, DEMO_USER_PREFIX, VIEWPORT, demoUsers, projects, scenarios, views, type DemoMergeRequest, type DemoView } from '../demo/scenarios.ts';
 
-const FEATURES = ['review-queue', 'review-in-list', 'quick-approvals', 'overview-summary', 'review-focus', 'diff-risk', 'ask-question', 'spec-alignment', 'comments', 'review-decision'];
+const FEATURES = ['review-queue', 'review-in-list', 'very-large', 'approve-check', 'quick-approvals', 'overview-summary', 'review-focus', 'diff-risk', 'ask-question', 'spec-alignment', 'comments', 'review-decision'];
 
 const storefront = () => {
   const p = projects.find((x) => x.path === 'storefront');
@@ -17,7 +17,7 @@ const mr = (iid: number, project = 'storefront'): DemoMergeRequest => {
   return found;
 };
 
-test('ten views, one per headline feature, with unique kebab-case png files and alt text', () => {
+test('twelve views, one per headline feature, with unique kebab-case png files and alt text', () => {
   assert.deepEqual(views.map((v) => v.name), FEATURES);
   const files = views.map((v) => v.file);
   assert.equal(new Set(files).size, files.length);
@@ -44,8 +44,8 @@ test('names stay in the demo group and never start with it-', () => {
   const names = [DEMO_GROUP.split('/')[1] ?? '', DEMO_USER_PREFIX, ...demoUsers().map((u) => u.username), ...projects.map((p) => p.path)];
   for (const n of names) assert.ok(!n.startsWith('it-'), n);
   for (const u of demoUsers()) assert.match(u.email, /@prwb\.invalid$/);
-  assert.deepEqual(demoUsers().map((u) => u.role).sort(), ['author', 'reviewer']);
-  assert.equal(projects.length, 2);
+  assert.deepEqual(demoUsers().map((u) => u.role).sort(), ['author', 'priya', 'reviewer', 'tom']);
+  assert.equal(projects.length, 4);
 });
 
 test('!1 holds an auth file, a migration, an ordinary file and a generated file', () => {

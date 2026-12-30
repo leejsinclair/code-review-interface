@@ -20,6 +20,18 @@ Home sorts the open pull requests in every clone under your base folder into thr
 
 ![A merge request open in its row on Home: its Critical files listed first, the session token diff with the matching test beside it, and the review decision below](docs/screenshots/review-in-list.png)
 
+### Very large pull requests
+
+The same view works for a pull request of hundreds of files. The path rules pick out the few Critical and Elevated files, and those are the ones you step through. Everything else stays closed until you ask for it.
+
+![A merge request of 303 files open in its row: two Critical files to read first, the payment form beside its changed test, and the other 301 files closed](docs/screenshots/very-large.png)
+
+### Checks before approving
+
+If you approve with a Critical file unread, no flagged file read, or a comment unfinished, nothing is posted yet. The workbench names what is left and offers to take you there. You can still approve anyway.
+
+![Approve pressed on an urgent payment fix with its Critical file unread: the workbench names the file and offers to keep reading or approve anyway](docs/screenshots/approve-check.png)
+
 ### Quick approvals
 
 Approving from the lane posts your approval of the listed commit. If the pull request has new commits, or a check, thread or change request now rules it out, nothing is posted and the row says why. An approved row keeps its place, with Withdraw beside it, until you clear it.
@@ -170,7 +182,7 @@ npm run screenshots         # capture every Features view into docs/screenshots/
 npm run gitlab:demo:clean   # remove the demo subgroup and the demo users, nothing else
 ```
 
-`npm run screenshots` runs the workbench with its own temporary data folder, a stand-in keychain and a scripted AI provider, so your config is untouched and a rerun gives the same pictures. A view that does not reach its expected state is named, keeps its previous image, and fails the command.
+`npm run screenshots` runs the workbench with its own temporary data folder, a stand-in keychain and a scripted AI provider, so your config is untouched and a rerun gives the same pictures. The demo is minutes old, so the last-activity dates in the pictures are staged. A view that does not reach its expected state is named, keeps its previous image, and fails the command.
 
 The local GitLab has no CI runners, so the seed sets the passing pipeline that Quick approvals needs as a commit status.
 
