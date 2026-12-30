@@ -5,14 +5,14 @@
 import { sameCommit } from '../../core/commits.ts';
 import { quickVerdict } from '../../core/quick-approval.ts';
 import { SENSITIVE_RULES } from '../../core/risk/builtin-rules.ts';
-import type { PullFacts, PullSummary, RiskClass, SessionSummary, ToRead } from '../../contracts/http.ts';
-import { quickReason, TRIAGE_OWN_APPROVAL } from '../labels.ts';
+import type { PullFacts, PullSummary, QueueMark, RiskClass, SessionSummary, ToRead } from '../../contracts/http.ts';
+import { quickReason, TRIAGE_LABELS, TRIAGE_OWN_APPROVAL } from '../labels.ts';
 import { isStale, STALE_DAYS } from './pull-buckets.ts';
 import { pullKey } from './review-queue.ts';
 
 /** `quick` is a lane between two tiers, not a tier: candidates for reduced review. */
 export type TierId = 'urgent' | 'quick' | 'important' | 'info';
-export type TriageRule = 'T-RELEASE' | 'T-SECURITY' | 'T-STACKED' | 'T-REPLY' | 'T-WAIT' | 'T-NEW' | 'T-RISK' | 'T-SPEC' | 'T-UNKNOWN' | 'T-QUICK' | 'T-NOT-QUICK' | 'T-OTHERS' | typeof TRIAGE_OWN_APPROVAL.rule;
+export type TriageRule = 'T-RELEASE' | 'T-SECURITY' | 'T-STACKED' | 'T-REPLY' | 'T-WAIT' | 'T-NEW' | 'T-RISK' | 'T-SPEC' | 'T-UNKNOWN' | 'T-QUICK' | 'T-NOT-QUICK' | 'T-OTHERS' | 'T-SNOOZED' | 'T-MANUAL' | typeof TRIAGE_OWN_APPROVAL.rule;
 export type TriageReason = { rule: TriageRule; text: string };
 
 export type TriageRow = {
@@ -40,6 +40,10 @@ export type TriageRow = {
   /** Open pull requests that target its branch. */
   builtOn: number[];
   asked: Asked;
+  /** Set when the reviewer put it here (specs/012-queue-actions), with the tier the rules would give it. */
+  put?: { how: 'snoozed' | 'down' | 'up'; from: TierId };
+  /** Whom the reviewer asked to take it or to split it. It stays theirs until that person starts. */
+  handed?: NonNullable<QueueMark['asked']>;
 };
 
 /** Whom a pull request is with: the reviewer, a team, someone else, nobody, or not known. */
@@ -56,6 +60,8 @@ export type TriageExtras = {
   kept?: ReadonlySet<string>;
   /** The row that is open: it keeps the tier, reasons and place it had, while its class and flags stay current (spec 011, FR-002). */
   held?: HeldRow | null;
+  /** By `pullKey`: where the reviewer put them. */
+  marks?: ReadonlyMap<string, QueueMark>;
 };
 
 export type Triage = {
@@ -180,6 +186,48 @@ function placeRow(pr: PullSummary, session: SessionSummary | undefined, stackedO
   return row('important', important);
 }
 
+/** The reviewer's own placing on top of the rules'. New commits end it, and so does the reviewer's decision. */
+function applyMark(row: TriageRow, mark: QueueMark | undefined, now: number): TriageRow {
+  if (mark === undefined || row.pull.approvedByMe === true) return row;
+  const started = row.asked.reviewing === true && mark.asked !== undefined && row.asked.names.some((n) => n.toLowerCase() === mark.asked!.who.toLowerCase());
+  const base: TriageRow = mark.asked === undefined || started ? row : { ...row, handed: mark.asked };
+  const { place, until } = mark;
+  if (place === undefined || !sameCommit(mark.headCommit, row.pull.headCommit ?? '')) return base;
+  const { quick: _q, mustOpen: _m, ...rest } = base;
+  const from = row.tier;
+  if (place === 'snoozed') {
+    if (from === 'info' || (until !== undefined && Date.parse(until) <= now)) return base;
+    const text = until === undefined ? 'Until the next commit.' : `Until ${untilText(until, now)}, or new commits.`;
+    return { ...rest, tier: 'info', late: false, put: { how: 'snoozed', from }, reasons: [{ rule: 'T-SNOOZED', text }] };
+  }
+  if (from === place || (from === 'info' && place === 'info')) return base;
+  const text = from === 'info' ? 'You moved this up.' : from === 'quick' && place === 'important' ? 'You asked for a closer look.' : `You moved this down from ${TRIAGE_LABELS.tier[from]}.`;
+  return { ...rest, tier: place, late: false, put: { how: from === 'info' ? 'up' : 'down', from }, reasons: [{ rule: 'T-MANUAL', text }, ...row.reasons] };
+}
+
+/** "13:00", "tomorrow, 9:00" or "Fri 2 Jan, 9:00", by the reviewer's own clock. */
+export function untilText(iso: string, now: number): string {
+  const at = new Date(iso);
+  const time = `${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`;
+  const day = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(at) - day(new Date(now))) / DAY);
+  return days <= 0 ? time : days === 1 ? `tomorrow, ${time}` : `${at.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
+}
+
+/** When a snooze can end. "Without `until`": only new commits end it. */
+export function snoozeChoices(now: number): { label: string; until?: string }[] {
+  const at = (day: number, hour: number): string => {
+    const d = new Date(now);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + day, hour).toISOString();
+  };
+  const hour = new Date(now).getHours();
+  return [
+    ...(hour < 12 ? [{ label: 'this afternoon, 13:00', until: at(0, 13) }] : hour < 16 ? [{ label: 'later today, 17:00', until: at(0, 17) }] : []),
+    { label: 'tomorrow, 9:00', until: at(1, 9) },
+    { label: 'the next commit' },
+  ];
+}
+
 /** Rules that say something is held up. A row that is only quiet is listed after these. */
 const BLOCKERS: ReadonlySet<TriageRule> = new Set(['T-RELEASE', 'T-SECURITY', 'T-STACKED', 'T-REPLY'] as const);
 const UNCLASSIFIED = 'Its files are not classified yet.';
@@ -226,13 +274,14 @@ export function buildTriage(pulls: readonly PullSummary[], sessions: readonly Se
   const rows = pulls.flatMap((pr) => {
     const stackedOn = pr.fromFork === true ? [] : (byTarget.get(branchKey(pr.repository, pr.sourceBranch)) ?? []).filter((p) => p.number !== pr.number);
     const key = pullKey(pr.repository, pr.number);
-    const placed = placeRow(pr, bySession.get(key), stackedOn, now, extras.facts?.get(key), extras.kept?.has(key) === true);
+    const byRule = placeRow(pr, bySession.get(key), stackedOn, now, extras.facts?.get(key), extras.kept?.has(key) === true);
+    const placed = applyMark(byRule, extras.marks?.get(key), now);
     if (held == null || heldKey !== key) return [placed];
-    const { risk: _risk, toRead: _toRead, since: _since, ...rest } = held.row;
+    const { risk: _risk, toRead: _toRead, since: _since, handed: _handed, ...rest } = held.row;
     // Opening it classifies it, so that one reason stops being true while the row is open.
     const { risk } = placed;
     const reasons = risk === undefined ? rest.reasons : rest.reasons.map((r) => (r.text === UNCLASSIFIED ? riskReason(risk) : r));
-    open = { ...rest, reasons, pull: pr, newCommits: placed.newCommits, asked: placed.asked, ...(placed.toRead === undefined ? {} : { toRead: placed.toRead }), ...(placed.since === undefined ? {} : { since: placed.since }), ...(placed.risk === undefined ? {} : { risk: placed.risk }), ...(placed.quick === undefined ? {} : { quick: placed.quick }), mustOpen: placed.mustOpen === true };
+    open = { ...rest, reasons, pull: pr, newCommits: placed.newCommits, asked: placed.asked, ...(placed.handed === undefined ? {} : { handed: placed.handed }), ...(placed.toRead === undefined ? {} : { toRead: placed.toRead }), ...(placed.since === undefined ? {} : { since: placed.since }), ...(placed.risk === undefined ? {} : { risk: placed.risk }), ...(placed.quick === undefined ? {} : { quick: placed.quick }), mustOpen: placed.mustOpen === true };
     return [];
   });
   /** Puts the open row back in its slot, on its own side of the "quiet" heading, however the others were sorted. */

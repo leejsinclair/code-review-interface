@@ -10,7 +10,7 @@
 -- existing database changes nothing. The connection must run with
 -- PRAGMA foreign_keys = ON (set by db.ts) for the cascades to apply.
 --
--- Append-only: every table except session_status has a BEFORE UPDATE trigger
+-- Append-only: every table except session_status and queue_mark has a BEFORE UPDATE trigger
 -- that always aborts, and a BEFORE DELETE trigger that aborts unless a
 -- session_deletion marker exists for the row's session. deleteSession inserts
 -- the marker, deletes the review_session row (ON DELETE CASCADE removes
@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS review_session (
 ) STRICT;
 
 -- ---------------------------------------------------------------------------
--- Session status: the only mutable row (a cache of the platform's state).
+-- Session status: a mutable row (a cache of the platform's state).
 
 CREATE TABLE IF NOT EXISTS session_status (
   session_id         TEXT PRIMARY KEY NOT NULL
@@ -57,6 +57,25 @@ CREATE TABLE IF NOT EXISTS session_status (
   last_check_outcome TEXT NOT NULL CHECK (last_check_outcome IN ('ok', 'unreachable')),
   last_check_error   TEXT,
   last_opened_at     TEXT NOT NULL
+) STRICT;
+
+-- ---------------------------------------------------------------------------
+-- Where the reviewer put a pull request in their own list (specs/012-queue-actions). A preference, not history: it is
+-- replaced or removed as they change it, belongs to no session, and holds no time spent or taken by anyone.
+
+CREATE TABLE IF NOT EXISTS queue_mark (
+  platform      TEXT NOT NULL,
+  repository    TEXT NOT NULL,
+  number        INTEGER NOT NULL,
+  head_commit   TEXT NOT NULL,
+  place         TEXT CHECK (place IN ('snoozed', 'important', 'info')),
+  snoozed_until TEXT,
+  asked_for     TEXT CHECK (asked_for IN ('split', 'hand')),
+  asked_who     TEXT,
+  PRIMARY KEY (platform, repository, number),
+  CHECK (snoozed_until IS NULL OR place = 'snoozed'),
+  CHECK ((asked_for IS NULL) = (asked_who IS NULL)),
+  CHECK (place IS NOT NULL OR asked_for IS NOT NULL)
 ) STRICT;
 
 -- ---------------------------------------------------------------------------

@@ -90,7 +90,8 @@ const HISTORY_TABLES = [
 ] as const;
 const STATUS_TABLE = 'session_status';
 const MARKER_TABLE = 'session_deletion';
-const TABLES = [...HISTORY_TABLES, STATUS_TABLE, MARKER_TABLE];
+const MARK_TABLE = 'queue_mark';
+const TABLES = [...HISTORY_TABLES, STATUS_TABLE, MARKER_TABLE, MARK_TABLE];
 
 const REQUIRED_METHODS = [
   'appendSession', 'upsertSessionStatus', 'appendSnapshot', 'appendCommit', 'appendChangedFile',
@@ -383,12 +384,13 @@ test('VO-055 a DELETE on any history table aborts', async (t) => {
   });
 });
 
-test('VO-055 the session-status row is the only one that updates', async (t) => {
+test('VO-055 the session-status row is the only part of a review that updates', async (t) => {
   await withStore(t, async ({ db, store }) => {
     const names = methodNames(store);
     for (const required of REQUIRED_METHODS) assert.ok(names.includes(required), `store has ${required}`);
     for (const name of names) {
-      if (name === 'upsertSessionStatus' || name === 'deleteSession') continue;
+      // queue_mark is the reviewer's own list order, not part of any review (spec 012).
+      if (name === 'upsertSessionStatus' || name === 'deleteSession' || name === 'setQueueMark') continue;
       const mutating = words(name).filter((w) => MUTATING_WORDS.has(w));
       assert.deepEqual(mutating, [], `${name} must not update or delete`);
     }
@@ -664,6 +666,41 @@ test('feature 006: a database made before the specification tables gets them whe
       assert.ok(check.prepare('SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?').get('table', table), `${table} exists`);
     }
     check.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('feature 012: where the reviewer put a pull request is kept, replaced and removed', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { openDatabase } = await import('../../src/store/db.ts');
+  const { createReviewStore } = await import('../../src/store/review-store.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'prwb-marks-'));
+  try {
+    const file = join(dir, 'review.db');
+    const old = openDatabase(file);
+    old.exec('DROP TABLE queue_mark');
+    old.exec('PRAGMA user_version = 4');
+    old.close();
+    let db = openDatabase(file);
+    let store = createReviewStore(db);
+    const pr = { repo: { platform: 'github', identifier: 'Acme/Widgets' }, number: 7 };
+    store.setQueueMark(pr, { headCommit: 'abc', place: 'snoozed', until: T1 });
+    store.setQueueMark({ ...pr, number: 8 }, { headCommit: 'def', asked: { for: 'hand', who: 'kim' } });
+    db.close();
+    db = openDatabase(file);
+    store = createReviewStore(db);
+    assert.deepEqual(store.listQueueMarks('github'), [
+      { repository: 'acme/widgets', number: 7, headCommit: 'abc', place: 'snoozed', until: T1 },
+      { repository: 'acme/widgets', number: 8, headCommit: 'def', asked: { for: 'hand', who: 'kim' } },
+    ], 'they outlive a restart');
+    store.setQueueMark(pr, { headCommit: 'abc', place: 'info' });
+    store.setQueueMark({ ...pr, number: 8 }, null);
+    assert.deepEqual(store.listQueueMarks('github'), [{ repository: 'acme/widgets', number: 7, headCommit: 'abc', place: 'info' }]);
+    assert.deepEqual(store.listQueueMarks('gitlab'), []);
+    db.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

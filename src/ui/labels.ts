@@ -104,7 +104,7 @@ export const TRIAGE_LABELS = {
   who: { all: 'Anyone', you: 'You', team: 'A team', other: 'With someone else' },
   repositories: 'Repositories',
   holdUp: (repository: string, number: number, others: number): string => `${repository} is stuck behind #${number}. ${others} more pull ${others === 1 ? 'request is' : 'requests are'} built on it.`,
-  info: { mine: 'Approved by you, waiting to merge', mineShort: 'approved by you', others: 'Waiting on someone else', othersShort: 'waiting on someone else' },
+  info: { snoozed: 'Snoozed', snoozedShort: 'snoozed', mine: 'Approved by you, waiting to merge', mineShort: 'approved by you', others: 'Waiting on someone else', othersShort: 'waiting on someone else', moved: 'Moved here by you', movedShort: 'moved by you' },
   weekends: 'Weekends don’t count.',
   empty: { urgent: 'Nothing is urgent right now.', quick: 'No pull request qualifies right now.', important: 'Nothing is waiting for your judgement.', info: 'Nothing here.' },
   arrange: 'Arrange by',
@@ -115,6 +115,65 @@ export const TRIAGE_LABELS = {
   quietTitle: 'Working days since the last activity',
   labelsMissing: 'The platform reports no labels, so a pull request cannot be marked urgent for a security or compliance label.',
 } as const;
+
+/** The reviewer's own moves on Home (specs/012-queue-actions). None of them is a verdict. */
+const TIER_NAME: Readonly<Record<string, string>> = TRIAGE_LABELS.tier;
+export const MOVE_LABELS = {
+  snooze: 'Snooze',
+  snoozeUntil: 'Snooze until',
+  hand: 'Hand over',
+  lower: { urgent: 'Not urgent', quick: 'Needs a closer look', important: 'Information only' } as Readonly<Record<string, string>>,
+  back: (tier: string): string => `Back to ${TIER_NAME[tier]}`,
+  endSnooze: (tier: string): string => `End snooze, back to ${TIER_NAME[tier]}`,
+  raise: 'Move to Important',
+  askedFor: (who: string): string => `Asked ${who}`,
+  notAccepted: 'Not accepted yet',
+  toSplit: 'To split it',
+  askedHand: (who: string): string => `You asked ${who} to take this review. It stays here, and counts as yours, until they start.`,
+  askedSplit: (who: string): string => `You asked ${who} to split this. It stays here until you take it back or new commits arrive.`,
+  takeBack: 'Take it back',
+  handText: (reasons: string): string => `@name could you take this review? ${reasons}`,
+  handHint: 'Replace “name” with the username of the person you are asking.',
+  reviewing: (names: string): string => `${names} is already reviewing this.`,
+  toast: {
+    snoozed: (n: number, label: string): string => `Snoozed #${n} until ${label}.`,
+    moved: (n: number, tier: string): string => `Moved #${n} to ${TIER_NAME[tier]}.`,
+    back: (n: number, tier: string): string => `#${n} is back in ${TIER_NAME[tier]}.`,
+    asked: (n: number, who: string, split: boolean): string => `Asked ${who} to ${split ? 'split' : 'review'} #${n}. It stays where it is until they do.`,
+    tookBack: (n: number): string => `You took #${n} back. Your comment stays on the pull request.`,
+    decided: (n: number, platformName: string, commit: string): string => `Posted your approval of #${n} on ${platformName} at ${commit.slice(0, 7)}.`,
+    changes: (n: number, platformName: string): string => `Requested changes on #${n} on ${platformName}.`,
+    withdrew: (n: number, platformName: string): string => `Withdrew your decision on #${n} on ${platformName}.`,
+  },
+  undo: 'Undo',
+  notSaved: 'That could not be kept, so nothing moved.',
+  notRead: 'What you snoozed or moved could not be read, so those pull requests are where the rules put them.',
+  quickEnd: 'That was the last quick approval. The pull requests below need reading first.',
+  shortcuts: 'Shortcuts',
+} as const;
+
+/** One key each, listed under Shortcuts. */
+export const SHORTCUTS: readonly (readonly [string, string])[] = [
+  ['J K', 'Move between pull requests'],
+  ['Enter', 'Expand'],
+  ['D', 'Start at the first must file'],
+  ['N P', 'Next or previous file'],
+  ['V', 'Mark viewed, go to next'],
+  ['A', 'Go to Approve'],
+  ['C', 'Comment on this file'],
+  ['M', 'Comment on the pull request'],
+  ['R', 'Request changes'],
+  ['O', 'Change a file’s level'],
+  ['F', 'Open full review'],
+  ['H', 'Hand over'],
+  ['S', 'Snooze'],
+  ['L', 'Lower one tier'],
+  ['U', 'Put a lowered one back'],
+  ['Z', 'Undo'],
+  ['I', 'Show information'],
+  ['/', 'Filter'],
+  ['?', 'Show or hide these'],
+];
 
 /** The quick approvals lane (specs/010-quick-approvals): candidates for reduced review, never a verdict. */
 export const QUICK_LABELS = {

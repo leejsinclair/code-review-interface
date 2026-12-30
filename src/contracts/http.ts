@@ -260,6 +260,21 @@ export type PullFacts = {
 export type QuickApprovalBody = { repository: string; prNumber: number; expectedHead: string; requestId: string };
 export type QuickApprovalResult = ReviewActionResult & { sessionId: string };
 
+/** Where the reviewer put one pull request in their own list (specs/012-queue-actions). Kept on this computer only. */
+export type QueueMark = {
+  /** The head when it was put there: new commits end it. */
+  headCommit: string;
+  place?: 'snoozed' | 'important' | 'info';
+  /** When a snooze ends, ISO 8601; without it, only new commits end it. */
+  until?: string;
+  /** Whom the reviewer asked, in a comment, to take the review or to split the change. */
+  asked?: { for: 'split' | 'hand'; who: string };
+};
+/** `GET /api/pulls/marks`. The repository is in lower case. */
+export type QueueMarkEntry = QueueMark & { repository: string; number: number };
+/** `POST /api/pulls/mark`: replaces the mark, or removes it when `mark` is null. */
+export type QueueMarkBody = { repository: string; prNumber: number; mark: QueueMark | null };
+
 export type PullGroup = {
   repository: string;
   status: 'loaded' | 'failed';
