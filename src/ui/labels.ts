@@ -91,6 +91,23 @@ export const DASHBOARD_LABELS = {
   refreshFailed: 'The list could not be updated, so the last known pull requests are shown.',
 } as const;
 
+/** Home's priority tiers (specs/009-priority-tiers). */
+export const TRIAGE_LABELS = {
+  tier: { urgent: 'Urgent', important: 'Important', info: 'Information only' },
+  summary: { urgent: 'need you now', important: 'to plan for', info: 'for information' },
+  empty: { urgent: 'Nothing is urgent right now.', important: 'Nothing is waiting for your judgement.', info: 'Nothing here.' },
+  arrange: 'Arrange by',
+  byPriority: 'Priority',
+  byIssue: 'Issue',
+  notClassified: 'Not classified',
+  late: 'Quiet for 2 working days or more',
+  quietTitle: 'Working days since the last activity',
+  labelsMissing: 'The platform reports no labels, so a pull request cannot be marked urgent for a security or compliance label.',
+} as const;
+
+/** The rule for a pull request the reviewer already approved: their own decision, never a verdict of this tool. */
+export const TRIAGE_OWN_APPROVAL = { rule: 'T-APPROVED', text: 'You approved it and nothing new has arrived.' } as const;
+
 export const PR_FLAG_LABELS = { approved: 'Approved', stale: 'Stale', newCommits: 'New commits' } as const;
 
 /** Home's review queue lanes, most urgent first. */

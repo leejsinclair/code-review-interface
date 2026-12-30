@@ -33,36 +33,38 @@ test('a failed group keeps the last good list', () => {
   assert.deepEqual(cache.get('acme/gadgets')?.pulls.map((p) => p.number), [10]);
 });
 
-test('setApproved and remove touch only the named pull request', () => {
+test('setDecision and remove touch only the named pull request', () => {
   const cache = createPullCache();
   cache.put(loaded([pr(10), pr(11, { approvedByMe: true })]));
-  cache.setApproved('acme/gadgets', 10, true);
-  cache.setApproved('acme/gadgets', 11, false);
+  cache.setDecision('acme/gadgets', 10, { kind: 'approved' });
+  cache.setDecision('acme/gadgets', 11, null);
   const byNumber = new Map(cache.get('acme/gadgets')?.pulls.map((p) => [p.number, p]));
   assert.equal(byNumber.get(10)?.approvedByMe, true);
   assert.equal('approvedByMe' in (byNumber.get(11) ?? {}), false);
   cache.remove('acme/gadgets', 10);
   assert.deepEqual(cache.get('acme/gadgets')?.pulls.map((p) => p.number), [11]);
-  cache.setApproved('other/repo', 1, true);
+  cache.setDecision('other/repo', 1, { kind: 'approved' });
   cache.remove('other/repo', 1);
   cache.clear();
   assert.equal(cache.get('acme/gadgets'), null);
 });
 
-test('approve marks, request changes and withdraw clear, a comment changes nothing', () => {
+test('approve and request changes replace the decision, withdraw clears it, a comment changes nothing', () => {
   const cache = createPullCache();
   cache.put(loaded([pr(10)]));
   const approved = () => cache.get('acme/gadgets')?.pulls[0]?.approvedByMe === true;
-  applyDecision(cache, 'acme/gadgets', 10, 'comment');
+  applyDecision(cache, 'acme/gadgets', 10, 'comment', 'abc1234');
   assert.equal(approved(), false);
-  applyDecision(cache, 'acme/gadgets', 10, 'approve');
+  applyDecision(cache, 'acme/gadgets', 10, 'approve', 'abc1234');
   assert.equal(approved(), true);
-  applyDecision(cache, 'acme/gadgets', 10, 'comment');
+  applyDecision(cache, 'acme/gadgets', 10, 'comment', 'abc1234');
   assert.equal(approved(), true);
-  applyDecision(cache, 'acme/gadgets', 10, 'request_changes');
+  applyDecision(cache, 'acme/gadgets', 10, 'request_changes', 'abc1234');
   assert.equal(approved(), false);
-  applyDecision(cache, 'acme/gadgets', 10, 'approve');
-  applyDecision(cache, 'acme/gadgets', 10, 'withdraw_decision');
+  assert.equal(cache.get('acme/gadgets')?.pulls[0]?.changesRequestedByMe, true);
+  assert.equal(cache.get('acme/gadgets')?.pulls[0]?.decisionCommit, 'abc1234');
+  applyDecision(cache, 'acme/gadgets', 10, 'approve', 'abc1234');
+  applyDecision(cache, 'acme/gadgets', 10, 'withdraw_decision', 'abc1234');
   assert.equal(approved(), false);
-  applyDecision(undefined, 'acme/gadgets', 10, 'approve');
+  applyDecision(undefined, 'acme/gadgets', 10, 'approve', 'abc1234');
 });

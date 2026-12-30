@@ -8,6 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { approvedIn } from '../helpers/decisions.ts';
 import type { PlatformId } from '../../src/contracts/shared.ts';
 import type { ChangedFileInfo, CommitInfo, RepoRef, SourceControlProvider } from '../../src/contracts/source-control.ts';
 
@@ -153,16 +154,17 @@ export function runSourceControlContract(target: SourceControlTarget): void {
       assert.equal(pr.state, 'open');
       assert.ok(pr.title.length > 0);
       assert.ok(pr.sourceBranch.length > 0 && pr.targetBranch.length > 0);
+      assert.equal(pr.fromFork, pr.number === expected.forkPull.number, `#${pr.number} from a fork`);
     }
     onlyAuthorisedGets(target, harness);
   });
 
-  test(`VO-022 ${id}: approvedByMe reports only open PRs the signed-in account approved, with reads only`, async () => {
+  test(`VO-022 ${id}: myDecisions reports only open PRs the signed-in account approved, with reads only`, async () => {
     const harness = await target.create();
-    const approved = await harness.sc.approvedByMe(repo, expected.openNumbers);
+    const approved = approvedIn(await harness.sc.myDecisions(repo, expected.openNumbers));
     for (const n of approved) assert.ok(expected.openNumbers.includes(n), `${n} was asked about`);
     if (expected.approvedNumbers !== undefined) assert.deepEqual([...approved].sort((a, b) => a - b), expected.approvedNumbers);
-    assert.deepEqual([...(await harness.sc.approvedByMe(repo, []))], [], 'nothing asked, nothing approved');
+    assert.deepEqual([...(await harness.sc.myDecisions(repo, []))], [], 'nothing asked, nothing approved');
     onlyAuthorisedGets(target, harness);
   });
 
@@ -359,17 +361,17 @@ export function runSourceControlContract(target: SourceControlTarget): void {
 
   const approvals = expected.approvals;
   if (approvals !== undefined) {
-    test(`VO-014 ${id}: approvedByMe reports the checks that succeeded when one check fails`, async () => {
+    test(`VO-014 ${id}: myDecisions reports the checks that succeeded when one check fails`, async () => {
       const harness = await target.create('approvals-partial');
-      const approved = await harness.sc.approvedByMe(repo, approvals.partial.numbers);
+      const approved = approvedIn(await harness.sc.myDecisions(repo, approvals.partial.numbers));
       assert.deepEqual([...approved].sort((a, b) => a - b), approvals.partial.approved);
       onlyAuthorisedGets(target, harness);
     });
 
-    test(`VO-014 ${id}: approvedByMe rejects with unavailable when every check fails`, async () => {
+    test(`VO-014 ${id}: myDecisions rejects with unavailable when every check fails`, async () => {
       const { AdapterError } = await import('../../src/contracts/shared.ts');
       const harness = await target.create('approvals-all-fail');
-      await assert.rejects(harness.sc.approvedByMe(repo, approvals.allFail.numbers), (error: unknown) => {
+      await assert.rejects(harness.sc.myDecisions(repo, approvals.allFail.numbers), (error: unknown) => {
         assert.ok(error instanceof AdapterError);
         assert.equal(error.code, 'unavailable');
         assert.equal(error.platform, id);

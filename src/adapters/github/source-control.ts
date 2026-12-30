@@ -3,7 +3,7 @@
 // through `authorize` (R6). A PR head, including a fork's, is fetched from the base repository's
 // `refs/pull/<n>/head` (R10).
 
-import { approvedAcross } from '../approved-by-me.ts';
+import { decisionsAcross } from '../my-decisions.ts';
 import { AdapterError, type AdapterDeps, type AdapterDescriptor, type SignInCheck } from '../../contracts/shared.ts';
 import type {
   ChangedFileInfo,
@@ -79,8 +79,14 @@ function toPullRequest(raw: Json): PullRequestInfo {
     headCommit: str(obj(raw.head).sha).toLowerCase(),
     state: state === 'open' ? 'open' : raw.merged === true || raw.merged_at ? 'merged' : 'closed',
     updatedAt: iso(raw.updated_at),
+    draft: raw.draft === true,
+    labels: Array.isArray(raw.labels) ? raw.labels.map((l) => str(obj(l).name)) : [],
+    // A deleted fork leaves `head.repo` null.
+    fromFork: str(obj(obj(raw.head).repo).full_name).toLowerCase() !== str(obj(obj(raw.base).repo).full_name).toLowerCase(),
   };
 }
+
+const LISTED_KIND: Record<string, ReviewDecision['kind']> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes_requested' };
 
 const STATUS: Record<string, ChangedFileStatus> = {
   added: 'added',
@@ -206,13 +212,17 @@ export function createGithubSourceControl(deps: AdapterDeps): SourceControlProvi
       return raw.map(toPullRequest);
     },
 
-    async approvedByMe(repo, numbers) {
+    async myDecisions(repo, numbers) {
       const login = await myLogin();
-      return approvedAcross(GITHUB_ID, numbers, async (number) => {
+      return decisionsAcross(GITHUB_ID, numbers, async (number) => {
         const reviews = await getPages(`${API}/repos/${repoPath(repo)}/pulls/${number}/reviews?per_page=100`);
         // Reviews arrive oldest first; comments do not change the verdict, so only my last real one counts.
         const mine = reviews.filter((r) => str(obj(r.user).login).toLowerCase() === login && str(r.state) !== 'COMMENTED' && str(r.state) !== 'PENDING');
-        return str(mine.at(-1)?.state) === 'APPROVED';
+        const last = mine.at(-1);
+        const kind = LISTED_KIND[str(last?.state)];
+        if (last === undefined || kind === undefined) return null;
+        const commit = str(last.commit_id).toLowerCase();
+        return commit === '' ? { kind } : { kind, commit };
       });
     },
 

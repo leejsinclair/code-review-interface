@@ -60,12 +60,12 @@ export function createReviewActionsLookup(deps: ReviewActionsLookupDeps): (sessi
       settings,
     );
     const inner = createReviewActions({ sc, writer, store: deps.store, repo, pr: session.pr.number, sessionId });
-    // Keep the cached pull request list true: an approval marks it, a changed or withdrawn decision clears the mark.
+    // Keep the cached pull request list true: the row carries the reviewer's latest decision.
     const actions: ReviewActions = {
       ...inner,
       async perform(body) {
         const result = await inner.perform(body);
-        applyDecision(deps.pullCache, repo.id, session.pr.number, body.action.kind);
+        applyDecision(deps.pullCache, repo.id, session.pr.number, body.action.kind, body.expectedHead);
         return result;
       },
     };

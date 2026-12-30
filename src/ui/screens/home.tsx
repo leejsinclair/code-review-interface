@@ -1,5 +1,5 @@
-// Home screen (`#/`, FR-039, FR-052 to FR-055): the dashboard. Your review sessions first, then the open
-// pull requests of every repository found under the base folder, merged and sorted newest first. Each
+// Home screen (`#/`, FR-039, FR-052 to FR-055, spec 009): the dashboard. The open pull requests of every
+// repository found under the base folder come first, in priority tiers or grouped by issue, then your review sessions. Each
 // repository loads and fails on its own; filters work over the loaded rows only, and the filter and
 // scroll position come back when the reviewer returns here.
 
@@ -10,9 +10,11 @@ import { CircleCheck, Clock, ExternalLink, Play, StepForward } from 'lucide-prea
 import { AsyncRegion } from '../components/async-region.tsx';
 import { IconButton } from '../components/icon-button.tsx';
 import { SessionQueue } from '../components/session-queue.tsx';
-import { ACTION_LABELS, DASHBOARD_LABELS, PR_FLAG_LABELS, homeEmptyState, openOnPlatform } from '../labels.ts';
+import { TriageList } from '../components/triage-list.tsx';
+import { ACTION_LABELS, DASHBOARD_LABELS, PR_FLAG_LABELS, TRIAGE_LABELS, homeEmptyState, openOnPlatform } from '../labels.ts';
 import { groupId, groupPullsByIssue } from '../state/issue-groups.ts';
 import { ageDays, isStale, STALE_DAYS } from '../state/pull-buckets.ts';
+import { buildTriage } from '../state/triage.ts';
 import { readDashboard, writeDashboard } from '../state/view-state.ts';
 
 const open = (sessionId: string): void => {
@@ -93,6 +95,8 @@ export function HomeScreen() {
   const [collapsed, setCollapsed] = useState<string[]>(saved.current.collapsedGroups);
   const [projectKeys, setProjectKeys] = useState<string[]>([]);
   const [collapsedLanes, setCollapsedLanes] = useState<string[]>(saved.current.collapsedLanes);
+  const [arrange, setArrange] = useState(saved.current.arrange);
+  const [expandedTiers, setExpandedTiers] = useState<string[]>(saved.current.expandedTiers);
   const [platformNames, setPlatformNames] = useState<Record<string, string>>({});
   const now = useRef(Date.now()).current;
   const restored = useRef(false);
@@ -265,47 +269,23 @@ export function HomeScreen() {
   const baseFolder = workspace.state === 'loaded' ? workspace.value.baseFolder : '';
   const all = groups === null ? [] : mergePulls(groups);
   const needle = text.trim().toLowerCase();
-  const matched = all.filter((pr) => (repository === null || pr.repository === repository) && (needle === '' || matches(pr, needle)));
-  const rows = hideApproved ? matched.filter((pr) => pr.approvedByMe !== true) : matched;
+  const wanted = (pr: PullSummary): boolean => (repository === null || pr.repository === repository) && (needle === '' || matches(pr, needle));
+  const matched = all.filter(wanted);
+  const byPriority = arrange === 'priority';
+  const rows = hideApproved && !byPriority ? matched.filter((pr) => pr.approvedByMe !== true) : matched;
   const approvedHidden = matched.length - rows.length;
   const issueGroups = groupPullsByIssue(rows, projectKeys);
   const failedGroups = (groups ?? []).filter((g) => g.status === 'failed');
   const skipped = workspace.state === 'loaded' ? workspace.value.skipped.length : 0;
   // Merged or closed pull requests are finished: they drop off the list.
   const sessionList = sessions.state === 'loaded' ? sessions.value.filter((s) => s.prStatus === 'open') : [];
+  const triage = byPriority ? buildTriage(all, sessionList, now) : null;
   const platformName = (platform: string): string => platformNames[platform] ?? platform;
   const pullPlatformLabel = openOnPlatform(workspace.state === 'loaded' ? platformName(workspace.value.platform) : 'the platform');
 
   return (
     <div class="stack dashboard">
       <h1 class="page-header">Home</h1>
-
-      <section class="panel stack" aria-labelledby="home-sessions">
-        <h2 id="home-sessions">{DASHBOARD_LABELS.yourReviewSessions}</h2>
-        <AsyncRegion
-          region="sessions"
-          label="your review sessions"
-          {...(sessions.state === 'failed'
-            ? { state: 'failed' as const, reason: sessions.reason, retry: loadSessions }
-            : sessions.state === 'loading'
-              ? { state: 'loading' as const }
-              : sessionList.length === 0
-                ? { state: 'empty' as const, explanation: 'You have not started a review yet.', nextStep: 'Pick a pull request below.' }
-                : { state: 'loaded' as const })}
-        >
-          <SessionQueue
-            sessions={sessionList}
-            pulls={all}
-            now={now}
-            platformName={platformName}
-            collapsed={collapsedLanes}
-            onCollapsedChange={(next) => {
-              setCollapsedLanes(next);
-              writeDashboard({ collapsedLanes: next });
-            }}
-          />
-        </AsyncRegion>
-      </section>
 
       <section class="panel stack" aria-labelledby="home-pulls">
         <h2 id="home-pulls">{DASHBOARD_LABELS.openPullRequests}</h2>
@@ -368,9 +348,26 @@ export function HomeScreen() {
               </select>
             </label>{' '}
             <label>
-              <input type="checkbox" data-testid="dashboard-hide-approved" checked={hideApproved} onChange={(e) => setHideApprovedFilter((e.currentTarget as HTMLInputElement).checked)} />{' '}
-              {DASHBOARD_LABELS.hideApproved}
-            </label>
+              {TRIAGE_LABELS.arrange}
+              <select
+                data-testid="dashboard-arrange"
+                value={arrange}
+                onChange={(e) => {
+                  const next = (e.currentTarget as HTMLSelectElement).value === 'issue' ? 'issue' : 'priority';
+                  setArrange(next);
+                  writeDashboard({ arrange: next });
+                }}
+              >
+                <option value="priority">{TRIAGE_LABELS.byPriority}</option>
+                <option value="issue">{TRIAGE_LABELS.byIssue}</option>
+              </select>
+            </label>{' '}
+            {!byPriority && (
+              <label>
+                <input type="checkbox" data-testid="dashboard-hide-approved" checked={hideApproved} onChange={(e) => setHideApprovedFilter((e.currentTarget as HTMLInputElement).checked)} />{' '}
+                {DASHBOARD_LABELS.hideApproved}
+              </label>
+            )}
             {approvedHidden > 0 && (
               <span class="muted" data-testid="dashboard-approved-hidden">{` ${approvedHidden} hidden`}</span>
             )}
@@ -390,7 +387,21 @@ export function HomeScreen() {
         {(groups ?? []).filter((g) => g.approvalsNote !== undefined).map((g) => (
           <p key={g.repository} class="muted" data-testid={`approvals-note-${g.repository}`}>{`${g.repository}: ${g.approvalsNote}`}</p>
         ))}
-        {issueGroups.map((g) => {
+        {triage !== null && rows.length > 0 && (
+          <TriageList
+            triage={triage}
+            filter={repository === null && needle === '' ? null : wanted}
+            expanded={expandedTiers}
+            onExpandedChange={(next) => {
+              setExpandedTiers(next);
+              writeDashboard({ expandedTiers: next });
+            }}
+            starting={starting}
+            platformLabel={pullPlatformLabel}
+            onStart={(p) => void start(p)}
+          />
+        )}
+        {!byPriority && issueGroups.map((g) => {
           const id = groupId(g);
           const isOpen = !collapsed.includes(id);
           return (
@@ -416,6 +427,33 @@ export function HomeScreen() {
             </details>
           );
         })}
+      </section>
+
+      <section class="panel stack" aria-labelledby="home-sessions">
+        <h2 id="home-sessions">{DASHBOARD_LABELS.yourReviewSessions}</h2>
+        <AsyncRegion
+          region="sessions"
+          label="your review sessions"
+          {...(sessions.state === 'failed'
+            ? { state: 'failed' as const, reason: sessions.reason, retry: loadSessions }
+            : sessions.state === 'loading'
+              ? { state: 'loading' as const }
+              : sessionList.length === 0
+                ? { state: 'empty' as const, explanation: 'You have not started a review yet.', nextStep: 'Pick a pull request below.' }
+                : { state: 'loaded' as const })}
+        >
+          <SessionQueue
+            sessions={sessionList}
+            pulls={all}
+            now={now}
+            platformName={platformName}
+            collapsed={collapsedLanes}
+            onCollapsedChange={(next) => {
+              setCollapsedLanes(next);
+              writeDashboard({ collapsedLanes: next });
+            }}
+          />
+        </AsyncRegion>
       </section>
     </div>
   );

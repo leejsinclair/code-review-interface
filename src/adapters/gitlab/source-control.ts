@@ -2,7 +2,7 @@
 // The repository id is the project's full path, nested groups included. Every merge request's
 // head, a fork's too, is fetched from the base project's `refs/merge-requests/<iid>/head`.
 
-import { approvedAcross } from '../approved-by-me.ts';
+import { decisionsAcross } from '../my-decisions.ts';
 import type { AdapterDeps, AdapterDescriptor, SignInCheck } from '../../contracts/shared.ts';
 import { AdapterError } from '../../contracts/shared.ts';
 import type { Anchor, Comment, ReviewCapability, ReviewDecision } from '../../contracts/source-control-writer.ts';
@@ -41,6 +41,9 @@ function toPullRequest(raw: Json): PullRequestInfo {
     headCommit: str(raw.sha).toLowerCase(),
     state: STATE[str(raw.state)] ?? 'closed',
     updatedAt: iso(raw.updated_at),
+    draft: raw.draft === true,
+    labels: Array.isArray(raw.labels) ? raw.labels.filter((l) => typeof l === 'string') : [],
+    fromFork: raw.source_project_id !== raw.target_project_id,
   };
 }
 
@@ -180,12 +183,12 @@ export function createGitlabSourceControl(
       return (await api.pages(`/projects/${projectSegment(repo.id)}/merge_requests?state=opened`)).map(toPullRequest);
     },
 
-    async approvedByMe(repo, numbers) {
+    async myDecisions(repo, numbers) {
       const username = await myUsername();
-      return approvedAcross(GITLAB_ID, numbers, async (number) => {
+      return decisionsAcross(GITLAB_ID, numbers, async (number) => {
         const approvals = obj(await api.json(`${mr(repo, number)}/approvals`));
         const by = Array.isArray(approvals.approved_by) ? (approvals.approved_by as Json[]) : [];
-        return by.some((a) => str(obj(a.user).username).toLowerCase() === username);
+        return by.some((a) => str(obj(a.user).username).toLowerCase() === username) ? { kind: 'approved' } : null;
       });
     },
 

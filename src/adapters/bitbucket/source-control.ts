@@ -3,7 +3,7 @@
 // through the read-only layer (VIII.3). A PR head is fetched from its source repository, which is the
 // fork for a fork PR, at the source branch (R10).
 
-import { approvedAcross } from '../approved-by-me.ts';
+import { decisionsAcross } from '../my-decisions.ts';
 import { AdapterError, type AdapterDeps, type AdapterDescriptor, type SignInCheck } from '../../contracts/shared.ts';
 import type {
   ChangedFileInfo,
@@ -11,6 +11,7 @@ import type {
   CommitInfo,
   CurrentUser,
   HeadLocation,
+  ListedDecision,
   PullRequestInfo,
   RepoRef,
   SourceControlProvider,
@@ -118,6 +119,9 @@ export function createBitbucketCloudSourceControl(deps: AdapterDeps): SourceCont
     headCommit,
     state: STATE[str(raw.state)] ?? 'closed',
     updatedAt: iso(raw.updated_on),
+    // No `labels`: Bitbucket Cloud has none on pull requests.
+    ...(typeof raw.draft === 'boolean' ? { draft: raw.draft } : {}),
+    fromFork: str(obj(obj(raw.source).repository).full_name).toLowerCase() !== str(obj(obj(raw.destination).repository).full_name).toLowerCase(),
   });
 
   /** One GET of the signed-in user (no cache): the one place this adapter reads `/user`. */
@@ -173,17 +177,20 @@ export function createBitbucketCloudSourceControl(deps: AdapterDeps): SourceCont
       return raw.map((pr) => toPullRequest(pr, str(obj(obj(pr.source).commit).hash).toLowerCase()));
     },
 
-    async approvedByMe(repo, numbers) {
+    async myDecisions(repo, numbers) {
       const mine = await whoAmI();
       if (mine.accountId === '' && mine.uuid === '') throw new AdapterError('unavailable', BITBUCKET_CLOUD_ID, `${BITBUCKET_CLOUD_ID}: /user returned neither an account_id nor a uuid`);
       const isMe = (user: Json): boolean => (mine.accountId !== '' && str(user.account_id) === mine.accountId) || (mine.uuid !== '' && str(user.uuid).toLowerCase() === mine.uuid);
-      const approvedOne = async (number: number): Promise<boolean> => {
+      const decidedOne = async (number: number): Promise<ListedDecision | null> => {
         const participants = obj(await getRawPr(repo, number)).participants;
         const list = Array.isArray(participants) ? (participants as Json[]) : [];
-        return list.some((p) => (p.approved === true || p.state === 'approved') && isMe(obj(p.user)));
+        const entry = list.find((p) => isMe(obj(p.user)));
+        // The platform does not say which commit a decision was made on.
+        if (entry?.state === 'changes_requested') return { kind: 'changes_requested' };
+        return entry?.approved === true || entry?.state === 'approved' ? { kind: 'approved' } : null;
       };
       // Partial failures are logged and the rest reported; every check failing is `unavailable` (FR-013).
-      return approvedAcross(BITBUCKET_CLOUD_ID, numbers, approvedOne);
+      return decisionsAcross(BITBUCKET_CLOUD_ID, numbers, decidedOne);
     },
 
     getPullRequest: readPullRequest,

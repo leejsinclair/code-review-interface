@@ -202,6 +202,17 @@ export type PullSummary = {
   updatedAt: string;
   /** True when the signed-in reviewer has approved this pull request and it is not yet merged. */
   approvedByMe?: boolean;
+  /** True when the signed-in reviewer's current decision asks for changes. */
+  changesRequestedByMe?: boolean;
+  /** The commit that decision was made on, when the platform reports it. Compare by prefix. */
+  decisionCommit?: string;
+  /** True when the signed-in reviewer opened this pull request. */
+  mine?: boolean;
+  draft?: boolean;
+  /** Absent when the platform reports no labels; an empty list means it has none. */
+  labels?: string[];
+  /** True when the source branch lives in another repository. */
+  fromFork?: boolean;
   /** Present when a session exists. */
   sessionId?: string;
   /** The pull request's head commit as the list reports it. It may be an abbreviated prefix of the full sha; compare by prefix, not equality. */

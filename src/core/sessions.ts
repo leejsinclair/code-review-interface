@@ -23,7 +23,7 @@ import type {
 } from '../contracts/http.ts';
 import type { IssueLookup, IssueTracker } from '../contracts/issue-tracker.ts';
 import { AdapterError } from '../contracts/shared.ts';
-import type { PullRequestInfo, RepoRef, SourceControlProvider } from '../contracts/source-control.ts';
+import type { ListedDecision, PullRequestInfo, RepoRef, SourceControlProvider } from '../contracts/source-control.ts';
 import type { RepositoryManager } from '../repo/manager.ts';
 import { diffFingerprint, parseUnifiedDiff, type DiffFile } from '../repo/unified-diff.ts';
 import type {
@@ -38,8 +38,9 @@ import type {
 import { readCompleteness, readSkippedFiles, skipReason } from './completeness.ts';
 import { issueEvidence, issueId, lookupIssues } from './evidence.ts';
 import { excludedReason, type Limits } from './limits.ts';
-import type { PullCache } from './pull-cache.ts';
+import { decisionFields, type PullCache } from './pull-cache.ts';
 import { collectReferences, type CollectedReference } from './references.ts';
+import { sameHandle } from './review-actions.ts';
 
 /** One repository's environment (R13): its adapters and the matched clone found under the base folder. */
 export type SessionEnvironment = {
@@ -498,12 +499,14 @@ export function createSessions(deps: SessionsDeps): Sessions {
             // Best effort: whatever goes wrong with the approval lookup, including a 401/403 on an endpoint the
             // token may not cover, only leaves the flag unset. The list call above already proved the sign-in.
             let approvalsNote: string | undefined;
-            const approved = await env.sourceControl.approvedByMe(repo, prs.map((p) => p.number)).catch((error: unknown) => {
+            const decisions = await env.sourceControl.myDecisions(repo, prs.map((p) => p.number)).catch((error: unknown) => {
               const why = error instanceof Error ? error.message : String(error);
               console.warn(`approvals: could not check ${repo.id}: ${why}`);
               approvalsNote = `Your approvals could not be checked (${why}), so approved pull requests may still be listed to review.`;
-              return new Set<number>();
+              return new Map<number, ListedDecision>();
             });
+            // Also best effort: without it the reviewer's own pull requests are listed as ones to review.
+            const me = prs.length === 0 ? '' : await env.sourceControl.currentUser().then((u) => u.handle, () => '');
             for (const pr of prs) {
               const summary: PullSummary = {
                 repository: repo.id,
@@ -516,7 +519,11 @@ export function createSessions(deps: SessionsDeps): Sessions {
                 headCommit: pr.headCommit,
                 webUrl: env.sourceControl.pullRequestUrl(repo, pr.number),
               };
-              if (approved.has(pr.number)) summary.approvedByMe = true;
+              Object.assign(summary, decisionFields(decisions.get(pr.number)));
+              if (sameHandle(pr.authorHandle, me)) summary.mine = true;
+              if (pr.draft !== undefined) summary.draft = pr.draft;
+              if (pr.labels !== undefined) summary.labels = pr.labels;
+              if (pr.fromFork !== undefined) summary.fromFork = pr.fromFork;
               const session = sessionFor(repo, pr.number);
               if (session !== null) summary.sessionId = session.id;
               pulls.push(summary);

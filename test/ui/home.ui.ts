@@ -19,18 +19,22 @@ function brokenRecovers() {
   return [{ request: { method: 'GET', url: LIST('acme/broken') }, response: sprockets.response }];
 }
 
+/** The list grouped by issue; Home opens on the priority tiers (test/ui/triage.ui.ts). The choice is kept in the tab. */
+const byIssue = (page: Page) => byId(page, 'dashboard-arrange').selectOption('issue');
+
 const allRowIds = (page: Page) => page.locator('li[data-testid^="pr-item-"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
 const rowIds = (page: Page) => page.locator('[data-testid="pr-list"] > li').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
 
-test('your sessions come before the open pull requests, and rows name their repository', async (t) => {
+test('the open pull requests come before your sessions, and rows name their repository', async (t) => {
   const b = await useBrowser(t, { extraClones: OTHERS, extra: brokenRecovers() });
   const page = await b.openPage('#/');
+  await byIssue(page);
   await byId(page, 'pr-item-acme/gizmos-20').waitFor();
 
   assert.equal(await page.locator('h1').count(), 1);
   assert.equal(await page.locator('h1').textContent(), 'Home');
   const headings = await page.locator('h2').allTextContents();
-  assert.deepEqual(headings, ['Your review sessions', 'Open pull requests']);
+  assert.deepEqual(headings, ['Open pull requests', 'Your review sessions']);
 
   const ids = await rowIds(page);
   assert.ok(ids.includes('pr-item-acme/widgets-1') && ids.includes('pr-item-acme/gadgets-10') && ids.includes('pr-item-acme/sprockets-30'));
@@ -63,6 +67,7 @@ test('a failing repository shows its failure and Retry beside the other rows, an
 test('the text and repository filters narrow the rows; an empty result offers Clear', async (t) => {
   const b = await useBrowser(t, { extraClones: OTHERS, extra: brokenRecovers() });
   const page = await b.openPage('#/');
+  await byIssue(page);
   await byId(page, 'pr-item-acme/gizmos-20').waitFor();
 
   await byId(page, 'dashboard-filter').fill('retry');
@@ -100,6 +105,7 @@ test('a base folder with no repository on the chosen platform shows dashboard-no
 test('only the starting row is busy', async (t) => {
   const b = await useBrowser(t);
   const page = await b.openPage('#/');
+  await byIssue(page);
   await byId(page, 'pr-item-acme/widgets-2').waitFor();
   let release: () => void = () => undefined;
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -119,7 +125,7 @@ test('only the starting row is busy', async (t) => {
 test('a failed session list shows a failed state with Retry, never an empty list', async (t) => {
   const b = await useBrowser(t);
   const page = await b.openPage('#/');
-  await byId(page, 'pr-item-acme/widgets-1').waitFor();
+  await byId(page, 'pr-item-acme/widgets-3').waitFor();
   await page.route('**/api/sessions', (route) => (route.request().method() === 'GET' ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"code":"internal","message":"boom"}}' }) : route.fallback()));
   await page.reload();
   const region = byId(page, 'async-sessions');
@@ -176,6 +182,7 @@ test('the filter and scroll position are restored on returning to #/ (FR-055)', 
 test('pull requests are grouped by issue key with a count, the keyless ones last, and an approved one keeps its indicator', async (t) => {
   const b = await useBrowser(t, { extraClones: OTHERS, extra: brokenRecovers() });
   const page = await b.openPage('#/');
+  await byIssue(page);
   await byId(page, 'dashboard-hide-approved').uncheck();
   await byId(page, 'pr-item-acme/gadgets-11').waitFor();
 
@@ -200,6 +207,7 @@ test('pull requests are grouped by issue key with a count, the keyless ones last
 test('pull requests you approved are hidden by default, counted, and shown again when the box is unticked; the choice is remembered', async (t) => {
   const b = await useBrowser(t, { extraClones: OTHERS, extra: brokenRecovers() });
   const page = await b.openPage('#/');
+  await byIssue(page);
   await byId(page, 'pr-item-acme/gadgets-10').waitFor();
 
   const box = byId(page, 'dashboard-hide-approved');
@@ -260,6 +268,7 @@ test('when the fresh list fails, the last known list stays and says so', async (
 test('a pull request with no activity for more than 5 days is marked stale', async (t) => {
   const b = await useBrowser(t);
   const page = await b.openPage('#/');
+  await byIssue(page);
   await byId(page, 'pr-item-acme/widgets-1').waitFor();
   // Pinned to 2026-11-10 12:00 UTC: #1 was updated 7 days earlier, #3 just under 5.
   assert.equal(await byId(page, 'pr-item-acme/widgets-1').locator('[data-testid="pr-stale"]').count(), 1);
@@ -270,6 +279,7 @@ test('a pull request with no activity for more than 5 days is marked stale', asy
 test('collapsing an issue group hides its rows and is remembered on returning and reloading', async (t) => {
   const b = await useBrowser(t);
   const page = await b.openPage('#/');
+  await byIssue(page);
   await byId(page, 'pr-item-acme/widgets-1').waitFor();
 
   const group = byId(page, 'pr-group-ABC-12');

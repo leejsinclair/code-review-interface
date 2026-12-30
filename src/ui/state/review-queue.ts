@@ -34,7 +34,7 @@ export type ReviewQueue = {
 const RISK_RANK: Record<RiskClass, number> = { critical: 0, elevated: 1, normal: 2, low: 3 };
 const UNCLASSIFIED = 4;
 
-const key = (repository: string, number: number): string => `${repository.toLowerCase()}#${number}`;
+export const pullKey = (repository: string, number: number): string => `${repository.toLowerCase()}#${number}`;
 
 /** Some platforms' list rows carry an abbreviated head, so one commit id may be a prefix of the other. */
 export function sameCommit(a: string, b: string): boolean {
@@ -61,9 +61,9 @@ const compare = (a: QueueRow, b: QueueRow): number => {
 
 /** `sessions` should already be the open ones; `pulls` is every loaded open pull request. */
 export function buildQueue(sessions: readonly SessionSummary[], pulls: readonly PullSummary[], now: number): ReviewQueue {
-  const byPr = new Map(pulls.map((p) => [key(p.repository, p.number), p]));
+  const byPr = new Map(pulls.map((p) => [pullKey(p.repository, p.number), p]));
   const rows = sessions.map((session): QueueRow => {
-    const pull = byPr.get(key(session.repository, session.prNumber));
+    const pull = byPr.get(pullKey(session.repository, session.prNumber));
     const newCommits = pull?.headCommit !== undefined && pull.headCommit !== '' && !sameCommit(pull.headCommit, session.latestHeadCommit);
     const approved = pull?.approvedByMe === true;
     const lane: LaneId = newCommits ? 'new-commits' : approved ? 'approved' : 'in-progress';
