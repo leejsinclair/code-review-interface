@@ -345,7 +345,9 @@ export function HomeScreen() {
   // Merged or closed pull requests are finished: they drop off the list.
   const sessionList = sessions.state === 'loaded' ? sessions.value.filter((s) => s.prStatus === 'open') : [];
   const factsByKey = new Map(Object.entries(facts).flatMap(([repo, list]) => (list ?? []).map((f) => [pullKey(repo, f.number), f] as const)));
-  const triage = byPriority ? buildTriage(all, sessionList, now, { facts: factsByKey, kept: quickKept }) : null;
+  // Two platforms can both have an acme/widgets #1, and sessions of the one used before are kept.
+  const platformSessions = workspace.state === 'loaded' ? sessionList.filter((s) => s.platform === workspace.value.platform) : [];
+  const triage = byPriority ? buildTriage(all, platformSessions, now, { facts: factsByKey, kept: quickKept }) : null;
   const platformName = (platform: string): string => platformNames[platform] ?? platform;
   const pullPlatformName = workspace.state === 'loaded' ? platformName(workspace.value.platform) : 'the platform';
   const pullPlatformLabel = openOnPlatform(pullPlatformName);

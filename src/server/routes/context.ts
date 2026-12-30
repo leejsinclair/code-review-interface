@@ -317,7 +317,7 @@ export function createContextRoutes(deps: ContextRouteDeps): RouteModule<Views> 
         if (!verdict.eligible) throw new HttpError('conflict', `Not a quick approval any more. ${verdict.blocks.join(' ')} Nothing was posted.`);
         return verdict;
       };
-      const existing = sessions.list().find((s) => s.repository.toLowerCase() === repo.id.toLowerCase() && s.prNumber === prNumber);
+      const existing = sessions.list().find((s) => s.platform === platform && s.repository.toLowerCase() === repo.id.toLowerCase() && s.prNumber === prNumber);
       if (check(inForce(existing)).mustOpen && existing?.latestHeadCommit !== pr.headCommit) {
         throw new HttpError('conflict', 'No rule matched some of its files. Open it before approving. Nothing was posted.');
       }

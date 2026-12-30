@@ -109,6 +109,15 @@ test('a row with unmatched files cannot be approved until this commit was opened
   assert.equal(await row(page, 2).locator('[data-testid="quick-must-open"]').count(), 0);
 });
 
+test('a session of the same number on another platform says nothing about this one', async (t) => {
+  const other: Partial<SessionSummary> = { sessionId: 's1', repository: 'acme/widgets', prNumber: 1, prStatus: 'open', latestHeadCommit: HEAD, title: '', repositoryAvailable: true, highestRisk: 'critical', createdAt: PINNED_NOW, platform: 'gitlab' };
+  const { page, release } = await openQueue(t, { pulls: [pull(1)], facts: [fact(1, UNMATCHED)], sessions: [other] });
+  release();
+  await settled(page);
+  assert.deepEqual(await lane(page), [1]);
+  assert.equal(await row(page, 1).locator('[data-testid="quick-approve"]').isEnabled(), false);
+});
+
 test('a refused click stays on the row with the reason', async (t) => {
   const { page, release } = await openQueue(t, { refuse: 'Not a quick approval any more. A check failed. Nothing was posted.' });
   release();

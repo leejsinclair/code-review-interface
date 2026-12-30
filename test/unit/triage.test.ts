@@ -71,7 +71,9 @@ test('T-STACKED: another open pull request targets its branch and it is stale', 
 
 test('decided pull requests are Information only, even when they would be Urgent, until a commit follows', () => {
   const urgent = { ...quietSince(2), targetBranch: 'release/1' };
-  assert.deepEqual(place([pull(1, { ...urgent, approvedByMe: true })]), { tier: 'info', rules: ['T-APPROVED'], text: 'You approved it and nothing new has arrived.' });
+  assert.deepEqual(place([pull(1, { ...urgent, approvedByMe: true, decisionCommit: HEAD })]), { tier: 'info', rules: ['T-APPROVED'], text: 'You approved it and nothing new has arrived.' });
+  assert.match(place([pull(1, { ...urgent, approvedByMe: true })]).text, /cannot tell whether commits followed/);
+  assert.equal(place([pull(1, { approvedByMe: true, decisionCommit: HEAD })], [session(1, { latestHeadCommit: MOVED })]).tier, 'info', 'decided on the head after an older snapshot');
   assert.deepEqual(place([pull(1, { ...urgent, changesRequestedByMe: true, decisionCommit: HEAD })]).rules, ['T-OTHERS']);
   assert.deepEqual(place([pull(1, { approvedByMe: true, decisionCommit: MOVED })]).rules, ['T-NEW']);
   assert.deepEqual(place([pull(1, { changesRequestedByMe: true, decisionCommit: MOVED })]).rules, ['T-NEW']);
@@ -79,11 +81,11 @@ test('decided pull requests are Information only, even when they would be Urgent
   assert.deepEqual(place([pull(1, { approvedByMe: true })], [session(1, { latestHeadCommit: MOVED })]).rules, ['T-NEW'], 'the session shows the head moved');
 });
 
-test('a change request with no known commit and no session is Important and says so (FR-004)', () => {
+test('a change request with no known commit is Important and says so (FR-004)', () => {
   const pr = pull(1, { ...quietSince(2), changesRequestedByMe: true });
   assert.deepEqual(place([pr]).rules, ['T-UNKNOWN']);
   assert.match(place([pr]).text, /cannot tell whether commits followed/);
-  assert.equal(place([pr], [session(1)]).tier, 'info', 'the session gives the commit');
+  assert.deepEqual(place([pr], [session(1)]).rules, ['T-UNKNOWN'], 'a session does not say which commit the decision was made on');
 });
 
 test('drafts and your own pull requests are Information only, even when late', () => {

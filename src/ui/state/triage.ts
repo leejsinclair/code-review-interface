@@ -72,7 +72,8 @@ export const quietText = (days: number): string => {
 function placeRow(pr: PullSummary, session: SessionSummary | undefined, stackedOn: readonly PullSummary[], now: number, listed: PullFacts | undefined, kept: boolean): TriageRow {
   const head = pr.headCommit ?? '';
   const moved = (seen: string | undefined): boolean => head !== '' && seen !== undefined && seen !== '' && !sameCommit(head, seen);
-  const newCommits = moved(pr.decisionCommit) || moved(session?.latestHeadCommit);
+  // The reviewer's decision is their latest look when its commit is known; an older snapshot does not undo it.
+  const newCommits = moved(pr.decisionCommit ?? session?.latestHeadCommit);
   const quietDays = workingDaysBetween(Date.parse(pr.updatedAt), now);
   const facts = listed !== undefined && sameCommit(listed.headCommit, head) ? listed : undefined;
   const opened = session !== undefined && sameCommit(session.latestHeadCommit, head);
@@ -94,9 +95,10 @@ function placeRow(pr: PullSummary, session: SessionSummary | undefined, stackedO
 
   if (pr.mine === true) return row('info', [{ rule: 'T-OTHERS', text: 'You opened it, so someone else reviews it.' }]);
   if (pr.draft === true) return row('info', [{ rule: 'T-OTHERS', text: 'It is a draft.' }]);
-  if (pr.approvedByMe === true && !newCommits) return row('info', [TRIAGE_OWN_APPROVAL]);
+  if (pr.approvedByMe === true && !newCommits) return row('info', [{ rule: TRIAGE_OWN_APPROVAL.rule, text: pr.decisionCommit === undefined ? TRIAGE_OWN_APPROVAL.commitUnknown : TRIAGE_OWN_APPROVAL.text }]);
   if (pr.changesRequestedByMe === true && !newCommits) {
-    return pr.decisionCommit !== undefined || session !== undefined
+    // A session says what was looked at, not which commit the decision was made on.
+    return pr.decisionCommit !== undefined
       ? row('info', [{ rule: 'T-OTHERS', text: 'You requested changes and no commit has followed.' }])
       : row('important', [{ rule: 'T-UNKNOWN', text: 'You requested changes. The platform cannot tell whether commits followed.' }]);
   }

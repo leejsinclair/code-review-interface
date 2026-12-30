@@ -40,7 +40,7 @@ A lead opens Home with 120 open pull requests. The few that need them now are at
 | Important | `T-UNKNOWN` | Its files are not classified yet, or nothing else matches |
 
 - **FR-003** In Urgent, a pull request placed by `T-WAIT` alone comes after the others, longest quiet first. Elsewhere the order is Critical, not classified, Elevated, Normal, Low, then longest quiet.
-- **FR-004** A change request whose commit the platform does not report, on a pull request with no review session, MUST be Important with that gap stated, never Information only (V.1).
+- **FR-004** A change request whose commit the platform does not report, with or without a review session, MUST be Important with that gap stated, never Information only (V.1).
 - **FR-005** When a platform reports no labels, Home MUST say that `T-SECURITY` cannot run (V.1).
 - **FR-006** Urgent first shows 10 rows and Important 5. Information only starts closed. What the reviewer opened is remembered in the tab.
 - **FR-007** The list grouped by issue MUST stay available, and the choice MUST be remembered in the tab.

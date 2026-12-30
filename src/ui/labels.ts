@@ -134,7 +134,7 @@ export function quickReason(facts: PullFacts): string {
 }
 
 /** The rule for a pull request the reviewer already approved: their own decision, never a verdict of this tool. */
-export const TRIAGE_OWN_APPROVAL = { rule: 'T-APPROVED', text: 'You approved it and nothing new has arrived.' } as const;
+export const TRIAGE_OWN_APPROVAL = { rule: 'T-APPROVED', text: 'You approved it and nothing new has arrived.', commitUnknown: 'You approved it. The platform cannot tell whether commits followed.' } as const;
 
 export const PR_FLAG_LABELS = { approved: 'Approved', stale: 'Stale', newCommits: 'New commits' } as const;
 
