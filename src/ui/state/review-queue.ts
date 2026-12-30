@@ -8,6 +8,7 @@
 // Within a lane: the riskiest first, then the one waiting longest, then repository and number (stable).
 
 import type { PullSummary, RiskClass, SessionSummary } from '../../contracts/http.ts';
+import { sameCommit } from '../../core/commits.ts';
 import { ageDays, isStale } from './pull-buckets.ts';
 
 export type LaneId = 'new-commits' | 'in-progress' | 'approved';
@@ -36,13 +37,6 @@ const UNCLASSIFIED = 4;
 
 export const pullKey = (repository: string, number: number): string => `${repository.toLowerCase()}#${number}`;
 
-/** Some platforms' list rows carry an abbreviated head, so one commit id may be a prefix of the other. */
-export function sameCommit(a: string, b: string): boolean {
-  const x = a.toLowerCase();
-  const y = b.toLowerCase();
-  if (x.length < 7 || y.length < 7) return x === y;
-  return x.startsWith(y) || y.startsWith(x);
-}
 
 const compare = (a: QueueRow, b: QueueRow): number => {
   const risk = (a.session.highestRisk === undefined ? UNCLASSIFIED : RISK_RANK[a.session.highestRisk]) - (b.session.highestRisk === undefined ? UNCLASSIFIED : RISK_RANK[b.session.highestRisk]);

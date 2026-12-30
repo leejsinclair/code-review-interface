@@ -4,9 +4,10 @@
 // scroll position come back when the reviewer returns here.
 
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { PullGroup, PullSummary, SessionSummary, Workspace } from '../../contracts/http.ts';
-import { createSession, getConfig, getPlatforms, getWorkspace, listCachedPullGroups, listPullGroups, listSessions } from '../api.ts';
+import type { PullFacts, PullGroup, PullSummary, SessionSummary, Workspace } from '../../contracts/http.ts';
+import { approvePull, createSession, getConfig, getPlatforms, getWorkspace, listCachedPullGroups, listPullFacts, listPullGroups, listSessions, postReviewAction } from '../api.ts';
 import { CircleCheck, Clock, ExternalLink, Play, StepForward } from 'lucide-preact';
+import { failureOf, type ActionFailure } from '../components/action-notice.tsx';
 import { AsyncRegion } from '../components/async-region.tsx';
 import { IconButton } from '../components/icon-button.tsx';
 import { SessionQueue } from '../components/session-queue.tsx';
@@ -14,6 +15,7 @@ import { TriageList } from '../components/triage-list.tsx';
 import { ACTION_LABELS, DASHBOARD_LABELS, PR_FLAG_LABELS, TRIAGE_LABELS, homeEmptyState, openOnPlatform } from '../labels.ts';
 import { groupId, groupPullsByIssue } from '../state/issue-groups.ts';
 import { ageDays, isStale, STALE_DAYS } from '../state/pull-buckets.ts';
+import { pullKey } from '../state/review-queue.ts';
 import { buildTriage } from '../state/triage.ts';
 import { readDashboard, writeDashboard } from '../state/view-state.ts';
 
@@ -98,6 +100,13 @@ export function HomeScreen() {
   const [arrange, setArrange] = useState(saved.current.arrange);
   const [expandedTiers, setExpandedTiers] = useState<string[]>(saved.current.expandedTiers);
   const [platformNames, setPlatformNames] = useState<Record<string, string>>({});
+  /** By repository: absent while not asked for yet, null when they could not be read. */
+  const [facts, setFacts] = useState<Record<string, PullFacts[] | null>>({});
+  const [readingFacts, setReadingFacts] = useState(false);
+  const [quickBusy, setQuickBusy] = useState<ReadonlySet<string>>(new Set());
+  const [quickFailures, setQuickFailures] = useState<ReadonlyMap<string, ActionFailure>>(new Map());
+  const [quickKept, setQuickKept] = useState<ReadonlySet<string>>(new Set());
+  const factsRun = useRef(0);
   const now = useRef(Date.now()).current;
   const restored = useRef(false);
 
@@ -111,6 +120,18 @@ export function HomeScreen() {
       (value) => setSessions({ state: 'loaded', value }),
       (e: unknown) => setSessions({ state: 'failed', reason: reasonOf(e, 'The session list did not load.') }),
     );
+  };
+
+  /** One repository at a time, behind the list, so Home is usable at once and the platform is not flooded. */
+  const loadFacts = async (repositories: readonly string[]): Promise<void> => {
+    const run = ++factsRun.current;
+    setReadingFacts(true);
+    for (const repo of repositories) {
+      const found = await listPullFacts(repo).catch(() => null);
+      if (run !== factsRun.current) return;
+      setFacts((current) => ({ ...current, [repo]: found }));
+    }
+    setReadingFacts(false);
   };
 
   const loadAll = (): (() => void) => {
@@ -151,6 +172,7 @@ export function HomeScreen() {
               fresh = true;
               setGroups(found);
               setRefreshing(false);
+              void loadFacts(found.filter((g) => g.status === 'loaded' && g.pulls.length > 0).map((g) => g.repository));
             },
             async (e: unknown) => {
               // The cached answer may still be on its way; settle it first so its rows are kept, not dropped.
@@ -169,6 +191,7 @@ export function HomeScreen() {
     tick();
     return () => {
       cancelled = true;
+      factsRun.current += 1;
       if (timer !== undefined) clearTimeout(timer);
     };
   };
@@ -223,7 +246,11 @@ export function HomeScreen() {
   const retryGroup = (repo: string): void => {
     setRetrying((r) => [...r, repo]);
     listPullGroup(repo)
-      .then((group) => setGroups((current) => (current ?? []).map((g) => (g.repository === repo ? group : g))))
+      .then((group) => {
+        setGroups((current) => (current ?? []).map((g) => (g.repository === repo ? group : g)));
+        // Restarts any read still running, so the repositories it had left are asked for again too.
+        void loadFacts([...(groups ?? []).filter((g) => g.status === 'loaded' && g.pulls.length > 0 && facts[g.repository] === undefined).map((g) => g.repository), repo]);
+      })
       .catch((e: unknown) =>
         setGroups((current) => (current ?? []).map((g) => (g.repository === repo ? { ...g, status: 'failed', reason: reasonOf(e, 'Could not load.') } : g))),
       )
@@ -246,6 +273,44 @@ export function HomeScreen() {
       setStarting(null);
     }
   };
+
+  /** One deliberate click, one write (II.4). The row keeps its place; its own fields say what the reviewer decided. */
+  const decide = async (pr: PullSummary, work: () => Promise<Partial<PullSummary>>, keep: boolean): Promise<void> => {
+    const key = pullKey(pr.repository, pr.number);
+    const without = (set: ReadonlySet<string>): Set<string> => new Set([...set].filter((k) => k !== key));
+    setQuickBusy((s) => new Set(s).add(key));
+    setQuickFailures((m) => new Map([...m].filter(([k]) => k !== key)));
+    try {
+      const change = await work();
+      setGroups((current) =>
+        (current ?? []).map((g) => ({
+          ...g,
+          pulls: g.pulls.map((p) => {
+            if (pullKey(p.repository, p.number) !== key) return p;
+            const { approvedByMe: _approved, changesRequestedByMe: _changes, decisionCommit: _commit, ...rest } = p;
+            return { ...rest, ...change };
+          }),
+        })),
+      );
+      setQuickKept((s) => (keep ? new Set(s).add(key) : without(s)));
+      reloadSessions();
+    } catch (e) {
+      setQuickFailures((m) => new Map(m).set(key, failureOf(e)));
+    } finally {
+      setQuickBusy(without);
+    }
+  };
+  const approve = (pr: PullSummary): Promise<void> =>
+    decide(pr, async () => {
+      const done = await approvePull({ repository: pr.repository, prNumber: pr.number, expectedHead: pr.headCommit ?? '', requestId: crypto.randomUUID() });
+      return { approvedByMe: true, decisionCommit: done.record.headSha, sessionId: done.sessionId };
+    }, true);
+  const withdraw = (pr: PullSummary): Promise<void> =>
+    decide(pr, async () => {
+      // An approval made here always has a session and the commit it was made on.
+      await postReviewAction(pr.sessionId ?? '', { action: { kind: 'withdraw_decision' }, expectedHead: pr.decisionCommit ?? '', requestId: crypto.randomUUID() });
+      return {};
+    }, false);
 
   const setTextFilter = (value: string): void => {
     setText(value);
@@ -279,9 +344,11 @@ export function HomeScreen() {
   const skipped = workspace.state === 'loaded' ? workspace.value.skipped.length : 0;
   // Merged or closed pull requests are finished: they drop off the list.
   const sessionList = sessions.state === 'loaded' ? sessions.value.filter((s) => s.prStatus === 'open') : [];
-  const triage = byPriority ? buildTriage(all, sessionList, now) : null;
+  const factsByKey = new Map(Object.entries(facts).flatMap(([repo, list]) => (list ?? []).map((f) => [pullKey(repo, f.number), f] as const)));
+  const triage = byPriority ? buildTriage(all, sessionList, now, { facts: factsByKey, kept: quickKept }) : null;
   const platformName = (platform: string): string => platformNames[platform] ?? platform;
-  const pullPlatformLabel = openOnPlatform(workspace.state === 'loaded' ? platformName(workspace.value.platform) : 'the platform');
+  const pullPlatformName = workspace.state === 'loaded' ? platformName(workspace.value.platform) : 'the platform';
+  const pullPlatformLabel = openOnPlatform(pullPlatformName);
 
   return (
     <div class="stack dashboard">
@@ -390,6 +457,17 @@ export function HomeScreen() {
         {triage !== null && rows.length > 0 && (
           <TriageList
             triage={triage}
+            lane={{
+              platformName: pullPlatformName,
+              reading: readingFacts,
+              failed: Object.entries(facts).filter(([, list]) => list === null).map(([repo]) => repo),
+              busy: quickBusy,
+              failures: quickFailures,
+              kept: quickKept,
+              onApprove: (p) => void approve(p),
+              onWithdraw: (p) => void withdraw(p),
+              onClear: () => setQuickKept(new Set()),
+            }}
             filter={repository === null && needle === '' ? null : wanted}
             expanded={expandedTiers}
             onExpandedChange={(next) => {

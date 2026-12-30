@@ -157,8 +157,11 @@ export async function startWorkbench(options: WorkbenchOptions = {}): Promise<Ru
     logger,
   });
   const pullCache = createPullCache();
+  // One lookup for both: it holds the lock that keeps a pull request to one write at a time.
+  const actionsFor = createReviewActionsLookup({ appDataDir: paths.dir, store, credentials, network, pullCache });
   const contextRoutes = createContextRoutes({
     pullCache,
+    actionsFor,
     appDataDir: paths.dir,
     workspace,
     store,
@@ -193,7 +196,7 @@ export async function startWorkbench(options: WorkbenchOptions = {}): Promise<Ru
   const interrogationRoutes = createInterrogationRoutes({ store, git, provider, interrogation, summaries, environmentFor });
   const riskRoutes = createRiskRoutes({ risk });
   const specContextRoutes = createSpecContextRoutes({ specContext });
-  const reviewActionsRoutes = createReviewActionsRoutes({ actionsFor: createReviewActionsLookup({ appDataDir: paths.dir, store, credentials, network, pullCache }) });
+  const reviewActionsRoutes = createReviewActionsRoutes({ actionsFor });
 
   const launchToken = options.launchToken ?? randomBytes(32).toString('base64url');
   const server = await startServer({ routes: [contextRoutes, interrogationRoutes, riskRoutes, specContextRoutes, reviewActionsRoutes], launchToken, logger, events });

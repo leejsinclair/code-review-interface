@@ -10,7 +10,7 @@ The screenshots come from a seeded demo on a local GitLab, with scripted AI text
 
 ### Review queue
 
-Home sorts the open pull requests in every clone under your base folder into three tiers. **Urgent** holds the ones that target a release, carry a security or compliance label, have another pull request stacked on them, or have had no activity for two working days. **Important** is the rest of your review work, riskiest first. **Information only** holds drafts, your own pull requests and the ones waiting on their author or on a merge. Each row says why it is there, and you can arrange the list by issue instead. The reviews you have started are listed below, those with new commits first.
+Home sorts the open pull requests in every clone under your base folder into three tiers. **Urgent** holds the ones that target a release, carry a security or compliance label, have another pull request stacked on them, or have had no activity for two working days. **Quick approvals**, between the two, lists small changes the path rules class no higher than Normal, with passing checks, no open thread and nobody requesting changes. Each needs its own click to approve, and one with a file no rule matched has to be opened first. **Important** is the rest of your review work, riskiest first. **Information only** holds drafts, your own pull requests and the ones waiting on their author or on a merge. Each row says why it is there, and you can arrange the list by issue instead. The reviews you have started are listed below, those with new commits first.
 
 ![Home screen listing open merge requests from two demo repositories, grouped for review](docs/screenshots/review-queue.png)
 

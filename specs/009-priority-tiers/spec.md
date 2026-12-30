@@ -44,13 +44,13 @@ A lead opens Home with 120 open pull requests. The few that need them now are at
 - **FR-005** When a platform reports no labels, Home MUST say that `T-SECURITY` cannot run (V.1).
 - **FR-006** Urgent first shows 10 rows and Important 5. Information only starts closed. What the reviewer opened is remembered in the tab.
 - **FR-007** The list grouped by issue MUST stay available, and the choice MUST be remembered in the tab.
-- **FR-008** The list MUST NOT add a platform request per pull request.
+- **FR-008** The list MUST NOT add a platform request per pull request. (`010-quick-approvals` reads more behind the list, never before it shows.)
 
 ## Not in this slice
 
 | Part of the design | What it needs first |
 |---|---|
-| Quick approvals | Path rules run over the whole list, pipeline status, open threads |
+| Quick approvals | Path rules run over the whole list, pipeline status, open threads. Added by `010-quick-approvals` |
 | `T-REPLY` | A comments read for the list |
 | `T-SPEC` | Specification results without opening a review |
 | A clock that starts at the review request and pauses while someone else reviews | An amendment to VII.1 and ADR 0003, and a request per pull request |

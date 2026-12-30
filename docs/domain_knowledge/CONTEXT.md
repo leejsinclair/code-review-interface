@@ -37,6 +37,7 @@ The canonical terms of the PR Review Workbench. Specs, plans and code use these 
 - **Mandatory-scrutiny rule**: a fixed rule that sets a floor on a risk class before AI assessment; AI may raise the class, never lower it.
 - **Readiness**: the derived recommendation on whether the evidence supports human approval; never set by a user and never an approval. _Avoid_: status, approval.
 - **Priority tier**: when a reviewer should look at an open pull request: Urgent, Important or Information only, placed by named rules over the pull request's own attributes. Separate from the risk class, which says how hard to look. _Avoid_: priority score, severity.
+- **Quick approvals**: the lane between Urgent and Important for candidates for reduced review, each approved with its own click. Not a tier and not a verdict. _Avoid_: safe list, auto-approve.
 - **Lens**: a role-oriented view (Developer, Technical lead, BA) over the same data; not a permission. _Avoid_: role, persona.
 
 ## Domain boundaries

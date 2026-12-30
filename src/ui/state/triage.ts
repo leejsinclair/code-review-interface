@@ -1,14 +1,17 @@
-// Home's priority tiers (specs/009-priority-tiers). Urgency says when to look; the risk class says how hard.
+// Home's priority tiers (specs/009-priority-tiers) and the quick approvals lane (specs/010-quick-approvals). Urgency says when to look; the risk class says how hard.
 // Pure rules over facts about the pull requests, each reported with the row it placed (constitution IV.1).
 // The clock measures how long a pull request has had no activity, never how long a person took (VII.1).
 
-import type { PullSummary, RiskClass, SessionSummary } from '../../contracts/http.ts';
-import { TRIAGE_OWN_APPROVAL } from '../labels.ts';
+import { sameCommit } from '../../core/commits.ts';
+import { quickVerdict } from '../../core/quick-approval.ts';
+import type { PullFacts, PullSummary, RiskClass, SessionSummary } from '../../contracts/http.ts';
+import { quickReason, TRIAGE_OWN_APPROVAL } from '../labels.ts';
 import { isStale, STALE_DAYS } from './pull-buckets.ts';
-import { pullKey, sameCommit } from './review-queue.ts';
+import { pullKey } from './review-queue.ts';
 
-export type TierId = 'urgent' | 'important' | 'info';
-export type TriageRule = 'T-RELEASE' | 'T-SECURITY' | 'T-STACKED' | 'T-WAIT' | 'T-NEW' | 'T-RISK' | 'T-UNKNOWN' | 'T-OTHERS' | typeof TRIAGE_OWN_APPROVAL.rule;
+/** `quick` is a lane between two tiers, not a tier: candidates for reduced review. */
+export type TierId = 'urgent' | 'quick' | 'important' | 'info';
+export type TriageRule = 'T-RELEASE' | 'T-SECURITY' | 'T-STACKED' | 'T-WAIT' | 'T-NEW' | 'T-RISK' | 'T-UNKNOWN' | 'T-QUICK' | 'T-NOT-QUICK' | 'T-OTHERS' | typeof TRIAGE_OWN_APPROVAL.rule;
 export type TriageReason = { rule: TriageRule; text: string };
 
 export type TriageRow = {
@@ -21,6 +24,15 @@ export type TriageRow = {
   late: boolean;
   newCommits: boolean;
   risk?: RiskClass;
+  /** In the lane, and some file matched no rule and this commit was not opened yet: Approve stays off. */
+  mustOpen?: boolean;
+};
+
+export type TriageExtras = {
+  /** By `pullKey`; a pull request without an entry has not been read yet. */
+  facts?: ReadonlyMap<string, PullFacts>;
+  /** Keys the reviewer approved in the lane and has not cleared: they keep their place. */
+  kept?: ReadonlySet<string>;
 };
 
 export type Triage = {
@@ -57,12 +69,15 @@ export const quietText = (days: number): string => {
   return whole === 0 ? 'under 1 day' : whole === 1 ? '1 day' : `${whole} days`;
 };
 
-function placeRow(pr: PullSummary, session: SessionSummary | undefined, stackedOn: readonly PullSummary[], now: number): TriageRow {
+function placeRow(pr: PullSummary, session: SessionSummary | undefined, stackedOn: readonly PullSummary[], now: number, listed: PullFacts | undefined, kept: boolean): TriageRow {
   const head = pr.headCommit ?? '';
   const moved = (seen: string | undefined): boolean => head !== '' && seen !== undefined && seen !== '' && !sameCommit(head, seen);
   const newCommits = moved(pr.decisionCommit) || moved(session?.latestHeadCommit);
   const quietDays = workingDaysBetween(Date.parse(pr.updatedAt), now);
-  const risk = session?.highestRisk;
+  const facts = listed !== undefined && sameCommit(listed.headCommit, head) ? listed : undefined;
+  const opened = session !== undefined && sameCommit(session.latestHeadCommit, head);
+  // A session knows more than the list (the AI's view, overrides), as long as it is about this commit.
+  const risk = (opened ? session.highestRisk : undefined) ?? facts?.risk ?? session?.highestRisk;
   const row = (tier: TierId, reasons: TriageReason[]): TriageRow => ({
     pull: pr,
     tier,
@@ -72,6 +87,10 @@ function placeRow(pr: PullSummary, session: SessionSummary | undefined, stackedO
     late: tier === 'urgent' && reasons.every((r) => r.rule === 'T-WAIT'),
     ...(risk === undefined ? {} : { risk }),
   });
+
+  const verdict = facts === undefined ? undefined : quickVerdict(facts, risk);
+  const quick = (f: PullFacts): TriageRow => ({ ...row('quick', [{ rule: 'T-QUICK', text: quickReason(f) }]), mustOpen: f.unmatched > 0 && !opened });
+  if (kept && facts !== undefined) return quick(facts);
 
   if (pr.mine === true) return row('info', [{ rule: 'T-OTHERS', text: 'You opened it, so someone else reviews it.' }]);
   if (pr.draft === true) return row('info', [{ rule: 'T-OTHERS', text: 'It is a draft.' }]);
@@ -92,9 +111,12 @@ function placeRow(pr: PullSummary, session: SessionSummary | undefined, stackedO
   if (quietDays >= WAIT_LIMIT_DAYS) urgent.push({ rule: 'T-WAIT', text: `No activity for ${Math.floor(quietDays)} working days.` });
   if (urgent.length > 0) return row('urgent', urgent);
 
+  if (facts !== undefined && verdict?.eligible === true) return quick(facts);
+
   const important: TriageReason[] = [];
   if (newCommits) important.push({ rule: 'T-NEW', text: 'New commits arrived since you last looked.' });
   if (risk === 'critical' || risk === 'elevated') important.push({ rule: 'T-RISK', text: `It changes a file classed ${risk === 'critical' ? 'Critical' : 'Elevated'}.` });
+  else if (verdict !== undefined) important.push({ rule: 'T-NOT-QUICK', text: verdict.blocks.join(' ') });
   if (important.length === 0) important.push({ rule: 'T-UNKNOWN', text: risk === undefined ? 'Its files are not classified yet.' : 'No other rule matched.' });
   return row('important', important);
 }
@@ -107,7 +129,7 @@ const compare = (a: TriageRow, b: TriageRow): number => {
 };
 
 /** `pulls` is every loaded open pull request: a filter is applied afterwards, so a stacked change is still seen. */
-export function buildTriage(pulls: readonly PullSummary[], sessions: readonly SessionSummary[], now: number): Triage {
+export function buildTriage(pulls: readonly PullSummary[], sessions: readonly SessionSummary[], now: number, extras: TriageExtras = {}): Triage {
   const bySession = new Map(sessions.map((s) => [pullKey(s.repository, s.prNumber), s]));
   const byTarget = new Map<string, PullSummary[]>();
   const branchKey = (repository: string, branch: string): string => JSON.stringify([repository.toLowerCase(), branch]);
@@ -117,10 +139,11 @@ export function buildTriage(pulls: readonly PullSummary[], sessions: readonly Se
   }
   const rows = pulls.map((pr) => {
     const stackedOn = pr.fromFork === true ? [] : (byTarget.get(branchKey(pr.repository, pr.sourceBranch)) ?? []).filter((p) => p.number !== pr.number);
-    return placeRow(pr, bySession.get(pullKey(pr.repository, pr.number)), stackedOn, now);
+    const key = pullKey(pr.repository, pr.number);
+    return placeRow(pr, bySession.get(key), stackedOn, now, extras.facts?.get(key), extras.kept?.has(key) === true);
   });
   return {
-    tiers: (['urgent', 'important', 'info'] as const).map((id) => ({ id, rows: rows.filter((r) => r.tier === id).sort(compare) })),
+    tiers: (['urgent', 'quick', 'important', 'info'] as const).map((id) => ({ id, rows: rows.filter((r) => r.tier === id).sort(compare) })),
     labelsMissing: pulls.some((p) => p.labels === undefined),
   };
 }

@@ -96,7 +96,8 @@ export function parseReviewActionBody(value: unknown): ReviewActionBody {
   return { action: parseReviewAction(o['action']), expectedHead: text(o, 'expectedHead', false, MAX_ID)!, requestId: text(o, 'requestId', false, MAX_ID)! };
 }
 
-async function mapped<T>(work: () => Promise<T>): Promise<T> {
+/** Turns a refused review action into its HTTP error. */
+export async function mapped<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {

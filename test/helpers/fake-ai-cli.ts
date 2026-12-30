@@ -500,8 +500,10 @@ export async function startWorkbench(t: AfterHook, options: WorkbenchOptions = {
 
     const { createPullCache } = await import('../../src/core/pull-cache.ts');
     const pullCache = createPullCache();
+    const actionsFor = createReviewActionsLookup({ appDataDir: appData.dir, store, credentials, network, pullCache });
     const contextRoutes = createContextRoutes({
       pullCache,
+      actionsFor,
       appDataDir: appData.dir,
       workspace,
       store,
@@ -526,7 +528,7 @@ export async function startWorkbench(t: AfterHook, options: WorkbenchOptions = {
     const routes = createInterrogationRoutes({ store, git, provider, interrogation, summaries, environmentFor });
     const riskRoutes = createRiskRoutes({ risk });
     const specContextRoutes = createSpecContextRoutes({ specContext });
-    const reviewActionsRoutes = createReviewActionsRoutes({ actionsFor: createReviewActionsLookup({ appDataDir: appData.dir, store, credentials, network, pullCache }) });
+    const reviewActionsRoutes = createReviewActionsRoutes({ actionsFor });
     // As src/main.ts does: discovery starts at boot from the saved config.
     workspace.configure((await loadConfig(appData.dir, platforms))?.workspace ?? null);
     const client = await startTestServer({ routes: [contextRoutes, routes, riskRoutes, specContextRoutes, reviewActionsRoutes], serverOptions: { events, ...(options.uiDir === undefined ? {} : { uiDir: options.uiDir }) } });

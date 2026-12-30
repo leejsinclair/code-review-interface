@@ -4,6 +4,7 @@
 
 import type { AdapterDescriptor, PlatformId } from './shared.ts';
 import type { RestrictionId } from './ai-provider.ts';
+import type { ReviewSignals } from './source-control.ts';
 import type { Anchor, Comment, ReviewCapability, ReviewDecision } from './source-control-writer.ts';
 
 export type { PlatformId } from './shared.ts';
@@ -220,6 +221,32 @@ export type PullSummary = {
   /** The pull request's page on the platform, opened in a new browser tab. */
   webUrl?: string;
 };
+
+/** What Home learns about one listed pull request after the list has loaded (specs/010-quick-approvals). */
+export type PullFacts = {
+  number: number;
+  /** The head these facts are about; it may be abbreviated, as on the list. */
+  headCommit: string;
+  /** The highest class the path rules give a file. Absent when the files could not be classified. */
+  risk?: RiskClass;
+  files: number;
+  linesAdded: number;
+  linesRemoved: number;
+  /** Rules that applied, with the number of files each applied to. */
+  rules: { id: string; files: number }[];
+  /** Files no rule matched. */
+  unmatched: number;
+  /** The reviewer's rule file has entries that were not used, so a rule may be missing. */
+  rulesIncomplete?: true;
+  /** Set when the files could not be classified: why. */
+  unclassified?: string;
+  /** Absent when they were not read, because the files already keep it out of quick approvals. */
+  signals?: ReviewSignals;
+};
+
+/** `POST /api/pulls/approve`: the signed-in reviewer's approval of one listed pull request, on one click. */
+export type QuickApprovalBody = { repository: string; prNumber: number; expectedHead: string; requestId: string };
+export type QuickApprovalResult = ReviewActionResult & { sessionId: string };
 
 export type PullGroup = {
   repository: string;

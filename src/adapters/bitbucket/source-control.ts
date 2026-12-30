@@ -4,6 +4,7 @@
 // fork for a fork PR, at the source branch (R10).
 
 import { decisionsAcross } from '../my-decisions.ts';
+import { readSignals, worstCheck } from '../signals.ts';
 import { AdapterError, type AdapterDeps, type AdapterDescriptor, type SignInCheck } from '../../contracts/shared.ts';
 import type {
   ChangedFileInfo,
@@ -57,6 +58,8 @@ function repoPath(id: string): string {
 }
 
 const STATE: Record<string, PullRequestInfo['state']> = { OPEN: 'open', MERGED: 'merged', DECLINED: 'closed', SUPERSEDED: 'closed' };
+
+const BUILD: Record<string, 'passed' | 'running'> = { SUCCESSFUL: 'passed', INPROGRESS: 'running' };
 
 const STATUS: Record<string, ChangedFileStatus> = {
   added: 'added',
@@ -285,6 +288,28 @@ export function createBitbucketCloudSourceControl(deps: AdapterDeps): SourceCont
       if (kind === null) return null;
       // The platform does not record which commit a decision was made on: it stands on the current head.
       return { kind, message: null, commit: await fullHead(raw), decidedAt: iso(entry.participated_on), stale: false, platformId: null };
+    },
+
+    async reviewSignals(repo, number, headCommit) {
+      const base = `${API}/repositories/${repoPath(repo.id)}`;
+      const raw = getRawPr(repo, number);
+      return readSignals({
+        async checks() {
+          const builds = await getPages(`${base}/commit/${encodeURIComponent(headCommit)}/statuses?pagelen=100`);
+          return worstCheck(builds.map((b) => BUILD[str(b.state)] ?? 'failed'));
+        },
+        async threads() {
+          if (Number((await raw).task_count ?? 0) > 0) return 'open';
+          const comments = await getPages(`${base}/pullrequests/${number}/comments?pagelen=100`);
+          const open = comments.some((c) => c.parent === undefined && c.deleted !== true && obj(c.inline).path !== undefined && (c.resolution === undefined || c.resolution === null));
+          return open ? 'open' : 'none';
+        },
+        async changesRequested() {
+          const { participants } = await raw;
+          if (!Array.isArray(participants)) throw new AdapterError('unavailable', BITBUCKET_CLOUD_ID);
+          return (participants as Json[]).some((p) => p.state === 'changes_requested');
+        },
+      });
     },
 
     async reviewCapability(repo, number): Promise<ReviewCapability> {

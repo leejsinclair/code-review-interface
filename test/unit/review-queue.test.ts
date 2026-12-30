@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PullSummary, SessionSummary } from '../../src/contracts/http.ts';
-import { ageText, buildQueue, sameCommit } from '../../src/ui/state/review-queue.ts';
+import { sameCommit } from '../../src/core/commits.ts';
+import { ageText, buildQueue } from '../../src/ui/state/review-queue.ts';
 
 const NOW = Date.parse('2026-11-13T12:00:00Z');
 const HEAD = 'a'.repeat(40);

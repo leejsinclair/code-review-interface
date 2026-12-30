@@ -13,6 +13,7 @@ import { readdir, rm } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import type {
   ChangedFile as WireChangedFile,
+  PullFacts,
   PullGroup,
   PullSummary,
   RiskClass,
@@ -38,6 +39,8 @@ import type {
 import { readCompleteness, readSkippedFiles, skipReason } from './completeness.ts';
 import { issueEvidence, issueId, lookupIssues } from './evidence.ts';
 import { excludedReason, type Limits } from './limits.ts';
+import { createPullFacts } from './pull-facts.ts';
+import { rulesetFromText, type Ruleset } from './risk/ruleset.ts';
 import { decisionFields, type PullCache } from './pull-cache.ts';
 import { collectReferences, type CollectedReference } from './references.ts';
 import { sameHandle } from './review-actions.ts';
@@ -82,6 +85,8 @@ export type SessionsDeps = {
   afterRunning?: (sessionId: string) => Promise<void>;
   /** A platform call failed where the failure is a gap (so a rejected sign-in can be noted). */
   onPlatformError?: (error: unknown) => void;
+  /** The path rules in force, for the facts about the open list; the built-in rules when absent. */
+  ruleset?: () => Ruleset;
   now?: () => Date;
   newId?: () => string;
 };
@@ -100,10 +105,15 @@ export class SessionError extends Error {
 export interface Sessions {
   /** One group per matched repository (or just `repository`); one failing never fails the others (FR-054). */
   listPulls(repository?: string, options?: { cached?: boolean }): Promise<PullGroup[]>;
+  /** The rules, checks, threads and change requests of every open pull request in one repository (spec 010). */
+  facts(repository: string): Promise<PullFacts[]>;
+  /** The same for one pull request, read now. */
+  factsNow(repo: RepoRef, prNumber: number): Promise<{ pr: PullRequestInfo; facts: PullFacts }>;
   list(): SessionSummary[];
   detail(sessionId: string): SessionDetail;
   snapshot(sessionId: string, snapshotId: string): SnapshotDetail;
-  start(repo: RepoRef, prNumber: number): Promise<{ created: boolean; detail: SessionDetail }>;
+  /** `quiet` stores the snapshot only: no workspace and no AI work until the session is opened. */
+  start(repo: RepoRef, prNumber: number, options?: { quiet?: boolean }): Promise<{ created: boolean; detail: SessionDetail }>;
   open(sessionId: string): Promise<SessionDetail>;
   refresh(sessionId: string): Promise<SessionDetail>;
   close(sessionId: string): Promise<void>;
@@ -148,6 +158,7 @@ type Gathered = {
 export function createSessions(deps: SessionsDeps): Sessions {
   const { store, manager } = deps;
   const newId = deps.newId ?? randomUUID;
+  const pullFacts = createPullFacts({ ruleset: deps.ruleset ?? (() => rulesetFromText(null)) });
   const now = (): string => (deps.now?.() ?? new Date()).toISOString();
   const gap = (error: unknown): void => deps.onPlatformError?.(error);
 
@@ -466,7 +477,11 @@ export function createSessions(deps: SessionsDeps): Sessions {
     const env = await deps.environmentFor(repoOfSession(sessionId));
     const { status } = await checkPlatform(env, sessionId, true);
     const latest = store.readLatestSnapshot(sessionId);
-    if (status.prStatus === 'open' && latest !== null) await ensureWorkspace(env, latest);
+    if (status.prStatus === 'open' && latest !== null) {
+      // A session a quick approval started has had no workspace and no AI work: both start on the first open.
+      const untouched = !existsSync(manager.workspacePath(sessionId, latest.id)) && store.listSummaryRuns(latest.id).length === 0;
+      if ((await ensureWorkspace(env, latest)) && untouched) deps.onSnapshot?.(sessionId, latest.id);
+    }
     return detail(sessionId);
   };
 
@@ -542,6 +557,19 @@ export function createSessions(deps: SessionsDeps): Sessions {
       );
     },
 
+    async facts(repository) {
+      const repo = (deps.matched?.() ?? []).find((r) => r.id.toLowerCase() === repository.toLowerCase());
+      if (repo === undefined) throw new SessionError('not_found', 'No such repository under the base folder.');
+      const env = await deps.environmentFor(repo);
+      return pullFacts.readAll(env.sourceControl, repo, await env.sourceControl.listOpenPullRequests(repo), env.limits);
+    },
+
+    async factsNow(repo, prNumber) {
+      const env = await deps.environmentFor(repo);
+      const pr = await env.sourceControl.getPullRequest(env.repository, prNumber);
+      return { pr, facts: await pullFacts.read(env.sourceControl, env.repository, pr, env.limits, { fresh: true }) };
+    },
+
     list: () => store.listSessions().map((s) => summaryOf(s.id)),
 
     detail,
@@ -565,7 +593,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
       };
     },
 
-    async start(repo, prNumber) {
+    async start(repo, prNumber, options) {
       const env = await deps.environmentFor(repo);
       requireClone(env);
       const existing = sessionFor(env.repository, prNumber);
@@ -589,7 +617,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
           lastOpenedAt: at,
         });
       });
-      if (await ensureWorkspace(env, gathered.snapshot)) deps.onSnapshot?.(sessionId, gathered.snapshot.id);
+      if (options?.quiet !== true && (await ensureWorkspace(env, gathered.snapshot))) deps.onSnapshot?.(sessionId, gathered.snapshot.id);
       return { created: true, detail: detail(sessionId) };
     },
 

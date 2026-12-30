@@ -64,6 +64,9 @@ function fakePlatform(sandbox: GitSandbox) {
     cloneLocations: () => ['code.example.test/acme/widgets'],
     pullRequestUrl: (_repo, number) => `https://code.example.test/acme/widgets/pull/${number}`,
     repositoryForRemote: (remote: string) => (remote === 'code.example.test/acme/widgets' ? 'acme/widgets' : null),
+    async reviewSignals() {
+      return { checks: null, threads: null, changesRequested: null };
+    },
     async myDecisions() {
       return new Map();
     },

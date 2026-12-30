@@ -38,7 +38,7 @@ const rows = (page: Page, tier: string) => byId(page, `triage-tier-${tier}`).loc
 
 test('120 pull requests sort into tiers: blockers, then the late ones oldest first, each row saying why', async (t) => {
   const page = await openQueue(t);
-  assert.equal(((await byId(page, 'triage-summary').textContent()) ?? '').trim(), '14 need you now · 66 to plan for · 40 for information');
+  assert.equal(((await byId(page, 'triage-summary').textContent()) ?? '').trim(), '14 need you now · 0 quick to approve · 66 to plan for · 40 for information');
   assert.deepEqual(await rows(page, 'urgent'), [1, 2, 14, 13, 12, 11, 10, 9, 8, 7]);
   assert.equal(await byId(page, 'triage-late').count(), 1);
   assert.match((await byId(page, 'pr-item-acme/widgets-1').locator('[data-testid="triage-why"]').textContent()) ?? '', /targets release\/2\.4/);

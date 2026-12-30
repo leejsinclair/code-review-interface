@@ -3,6 +3,7 @@
 // head, a fork's too, is fetched from the base project's `refs/merge-requests/<iid>/head`.
 
 import { decisionsAcross } from '../my-decisions.ts';
+import { readSignals } from '../signals.ts';
 import type { AdapterDeps, AdapterDescriptor, SignInCheck } from '../../contracts/shared.ts';
 import { AdapterError } from '../../contracts/shared.ts';
 import type { Anchor, Comment, ReviewCapability, ReviewDecision } from '../../contracts/source-control-writer.ts';
@@ -75,6 +76,9 @@ function toChangedFile(raw: Json): ChangedFileInfo {
   if (status === 'renamed') file.previousPath = str(raw.old_path);
   return file;
 }
+
+// `skipped` ran nothing. A state not listed here (created, pending, running, manual...) has not finished.
+const PIPELINE: Record<string, 'passed' | 'failed' | 'none'> = { success: 'passed', failed: 'failed', canceled: 'failed', skipped: 'none' };
 
 const WRITE_ACTIONS = ['comment', 'line_comment', 'reply', 'edit_comment', 'delete_comment', 'approve', 'withdraw_decision'] as const;
 
@@ -264,6 +268,28 @@ export function createGitlabSourceControl(
       // GitLab records no commit or time on an approval; the current head and the read time stand in.
       const commit = await latestHead(repo, number);
       return { kind: 'approved', message: null, commit, decidedAt: new Date().toISOString(), stale: false, platformId: null };
+    },
+
+    async reviewSignals(repo, number, headCommit) {
+      return readSignals({
+        async checks() {
+          const raw = obj(await api.json(mr(repo, number)));
+          if (str(raw.sha).toLowerCase() !== headCommit.toLowerCase()) throw new AdapterError('conflict', GITLAB_ID);
+          if (raw.head_pipeline === undefined) throw new AdapterError('unavailable', GITLAB_ID);
+          if (raw.head_pipeline === null) return 'none';
+          const pipeline = obj(raw.head_pipeline);
+          // Just after a push the previous pipeline can still be listed. A merged-result pipeline has its own commit.
+          if (str(pipeline.sha).toLowerCase() !== headCommit.toLowerCase() && !/^refs\/merge-requests\/\d+\/(merge|train)$/.test(str(pipeline.ref))) return 'running';
+          return PIPELINE[str(pipeline.status)] ?? 'running';
+        },
+        async threads() {
+          const open = (await api.pages(`${mr(repo, number)}/discussions`)).some((d) => Array.isArray(d.notes) && (d.notes as Json[]).some((n) => n.resolvable === true && n.resolved !== true));
+          return open ? 'open' : 'none';
+        },
+        async changesRequested() {
+          return (await api.pages(`${mr(repo, number)}/reviewers`)).some((r) => r.state === 'requested_changes');
+        },
+      });
     },
 
     async reviewCapability(): Promise<ReviewCapability> {

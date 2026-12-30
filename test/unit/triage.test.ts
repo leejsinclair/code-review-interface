@@ -1,7 +1,7 @@
 // Spec 009: Home's priority tiers. Module under test: src/ui/state/triage.ts.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { PullSummary, SessionSummary } from '../../src/contracts/http.ts';
+import type { PullFacts, PullSummary, SessionSummary } from '../../src/contracts/http.ts';
 import { buildTriage, quietText, workingDaysBetween, type TierId } from '../../src/ui/state/triage.ts';
 
 // 2026-11-10 is a Tuesday. Local times, because weekends are the reviewer's own.
@@ -110,8 +110,48 @@ test('order: blockers before the merely late, then the longest quiet; elsewhere 
 test('every pull request lands in exactly one tier, and missing labels are reported (FR-001, FR-005)', () => {
   const { labels: _none, ...unlabelled } = pull(3);
   const t = buildTriage([pull(1), pull(2, { draft: true }), unlabelled], [], NOW);
-  assert.deepEqual(t.tiers.map((x) => x.id), ['urgent', 'important', 'info']);
+  assert.deepEqual(t.tiers.map((x) => x.id), ['urgent', 'quick', 'important', 'info']);
   assert.equal(t.tiers.flatMap((x) => x.rows).length, 3);
   assert.equal(t.labelsMissing, true);
   assert.equal(buildTriage([pull(1)], [], NOW).labelsMissing, false);
+});
+
+// Spec 010: the quick approvals lane.
+const fact = (number: number, extra: Partial<PullFacts> = {}): PullFacts => ({
+  number, headCommit: HEAD, risk: 'low', files: 2, linesAdded: 3, linesRemoved: 1, rules: [{ id: 'R-LOCKFILE', files: 1 }], unmatched: 0,
+  signals: { checks: 'passed', threads: 'none', changesRequested: false }, ...extra,
+});
+const quickly = (p: PullSummary, f: PullFacts, sessions: SessionSummary[] = [], kept: string[] = []) => {
+  const found = buildTriage([p], sessions, NOW, { facts: new Map([['ws/a#1', f]]), kept: new Set(kept) }).tiers.flatMap((t) => t.rows.map((r) => ({ ...r, tier: t.id })))[0]!;
+  return { tier: found.tier, rules: found.reasons.map((r) => r.rule), text: found.reasons.map((r) => r.text).join(' '), mustOpen: found.mustOpen, risk: found.risk };
+};
+
+test('T-QUICK comes after Urgent and Information only, and before Important', () => {
+  assert.deepEqual([quickly(pull(1), fact(1)).tier, quickly(pull(1), fact(1)).rules], ['quick', ['T-QUICK']]);
+  assert.equal(quickly(pull(1, quietSince(2)), fact(1)).tier, 'urgent', 'a late one stays Urgent');
+  assert.equal(quickly(pull(1, { targetBranch: 'release/1' }), fact(1)).tier, 'urgent');
+  assert.equal(quickly(pull(1, { draft: true }), fact(1)).tier, 'info');
+  assert.equal(quickly(pull(1, { approvedByMe: true, decisionCommit: HEAD }), fact(1)).tier, 'info');
+  assert.equal(quickly(pull(1, { approvedByMe: true, decisionCommit: HEAD }), fact(1), [], ['ws/a#1']).tier, 'quick', 'approved here and not cleared');
+});
+
+test('T-NOT-QUICK says what keeps a classified pull request out, also beside new commits', () => {
+  const failed = fact(1, { signals: { checks: 'failed', threads: 'none', changesRequested: false } });
+  assert.deepEqual([quickly(pull(1), failed).rules, quickly(pull(1), failed).text], [['T-NOT-QUICK'], 'A check failed.']);
+  assert.deepEqual(quickly(pull(1), failed, [session(1, { latestHeadCommit: MOVED })]).rules, ['T-NEW', 'T-NOT-QUICK']);
+  assert.deepEqual(quickly(pull(1), fact(1, { risk: 'critical' })).rules, ['T-RISK']);
+});
+
+test('facts about another commit are not used, and a session at this commit knows better than the list', () => {
+  assert.deepEqual(quickly(pull(1), fact(1, { headCommit: MOVED })).rules, ['T-UNKNOWN']);
+  assert.equal(quickly(pull(1), fact(1), [session(1, { highestRisk: 'elevated' })]).tier, 'important');
+  assert.equal(quickly(pull(1), fact(1, { risk: 'critical' }), [session(1, { highestRisk: 'normal' })]).tier, 'quick', 'overridden by the reviewer');
+  assert.equal(quickly(pull(1), fact(1, { risk: 'critical' }), [session(1, { highestRisk: 'low', latestHeadCommit: MOVED })]).risk, 'critical', 'an older session does not count');
+});
+
+test('a file no rule matched needs a session at this commit', () => {
+  const f = fact(1, { risk: 'normal', unmatched: 1 });
+  assert.equal(quickly(pull(1), f).mustOpen, true);
+  assert.equal(quickly(pull(1), f, [session(1, { latestHeadCommit: MOVED })]).mustOpen, true);
+  assert.equal(quickly(pull(1), f, [session(1)]).mustOpen, false);
 });

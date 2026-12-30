@@ -38,6 +38,19 @@ export type PullRequestInfo = {
 /** The reviewer's own current decision, as read for a list. `commit` only when the platform records it. */
 export type ListedDecision = { kind: ReviewDecision['kind']; commit?: string };
 
+/**
+ * What the platform says about a pull request beyond its files (specs/010-quick-approvals). Facts, never a verdict.
+ * Each is null when it could not be read.
+ */
+export type ReviewSignals = {
+  /** Every check on the head commit together; `none` when none ran. */
+  checks: 'passed' | 'failed' | 'running' | 'none' | null;
+  /** `unclear`: there are review comments and the platform does not say whether they are resolved. */
+  threads: 'none' | 'open' | 'unclear' | null;
+  /** Any reviewer's current decision asks for changes. */
+  changesRequested: boolean | null;
+};
+
 /** Who the signed-in reviewer is on the platform (feature 004, FR-020). Audit data only (constitution VII.2). */
 export type CurrentUser = { handle: string; displayName: string };
 
@@ -103,6 +116,8 @@ export interface SourceControlProvider {
   listComments(repo: RepoRef, number: number): Promise<Comment[]>;
   /** Feature 005: the signed-in reviewer's own current decision on the PR, or null. Not readiness. Read-only. */
   myDecision(repo: RepoRef, number: number): Promise<ReviewDecision | null>;
+  /** Feature 010: checks on `headCommit`, open threads and change requests. Read-only; a part that fails is null, never a rejection. */
+  reviewSignals(repo: RepoRef, number: number, headCommit: string): Promise<ReviewSignals>;
   /** Feature 005: per-action eligibility with a reason, computed server-side. Read-only. */
   reviewCapability(repo: RepoRef, number: number): Promise<ReviewCapability>;
 }

@@ -6,7 +6,7 @@
 // tracker platform, so it comes from the server (the tracker adapter) as the
 // reason string on the issue row, and the UI shows that string as text.
 
-import type { SpecRule } from '../contracts/http.ts';
+import type { PullFacts, SpecRule } from '../contracts/http.ts';
 
 export type ClaimLabel = 'evidence' | 'inference';
 export type QuestionCategory = 'what' | 'why' | 'how' | 'whatif' | 'risk' | 'requirement';
@@ -93,9 +93,9 @@ export const DASHBOARD_LABELS = {
 
 /** Home's priority tiers (specs/009-priority-tiers). */
 export const TRIAGE_LABELS = {
-  tier: { urgent: 'Urgent', important: 'Important', info: 'Information only' },
-  summary: { urgent: 'need you now', important: 'to plan for', info: 'for information' },
-  empty: { urgent: 'Nothing is urgent right now.', important: 'Nothing is waiting for your judgement.', info: 'Nothing here.' },
+  tier: { urgent: 'Urgent', quick: 'Quick approvals', important: 'Important', info: 'Information only' },
+  summary: { urgent: 'need you now', quick: 'quick to approve', important: 'to plan for', info: 'for information' },
+  empty: { urgent: 'Nothing is urgent right now.', quick: 'No pull request qualifies right now.', important: 'Nothing is waiting for your judgement.', info: 'Nothing here.' },
   arrange: 'Arrange by',
   byPriority: 'Priority',
   byIssue: 'Issue',
@@ -104,6 +104,34 @@ export const TRIAGE_LABELS = {
   quietTitle: 'Working days since the last activity',
   labelsMissing: 'The platform reports no labels, so a pull request cannot be marked urgent for a security or compliance label.',
 } as const;
+
+/** The quick approvals lane (specs/010-quick-approvals): candidates for reduced review, never a verdict. */
+export const QUICK_LABELS = {
+  note: (platformName: string): string => `Candidates for reduced review. Each Approve posts your approval of the listed commit on ${platformName}.`,
+  reading: 'Reading the files, checks and threads of the open pull requests…',
+  failed: (repositories: readonly string[]): string => `Could not read the files, checks and threads of ${repositories.join(', ')}, so none of its pull requests is listed here.`,
+  mustOpen: 'Open it first, then approve.',
+  clear: 'Clear finished rows',
+  approveOn: (number: number, title: string, platformName: string): string => `Approve #${number} ${title} on ${platformName}`,
+  withdrawOn: (number: number, platformName: string): string => `Withdraw your approval of #${number} on ${platformName}`,
+} as const;
+
+/** What a path rule found, in a few words. A rule not listed shows its own id. */
+const QUICK_RULES: Readonly<Record<string, string>> = {
+  'R-LOCKFILE': 'lockfile',
+  'R-GENERATED': 'generated',
+  'R-COMMENT-ONLY': 'comments or whitespace only',
+  'R-RENAME-ONLY': 'renamed only',
+  'R-TEST': 'test',
+};
+const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** Why a pull request is in the lane: what the rules found, then what the platform reported. */
+export function quickReason(facts: PullFacts): string {
+  const found = facts.rules.map((r) => `${QUICK_RULES[r.id] ?? r.id} (${r.files})`);
+  const unmatched = facts.unmatched === 0 ? '' : ` No rule matched ${count(facts.unmatched, 'file', 'files')}.`;
+  return `${count(facts.files, 'file', 'files')}, +${facts.linesAdded} −${facts.linesRemoved}${found.length === 0 ? '' : `: ${found.join(', ')}`}.${unmatched} Checks passed, no open threads.`;
+}
 
 /** The rule for a pull request the reviewer already approved: their own decision, never a verdict of this tool. */
 export const TRIAGE_OWN_APPROVAL = { rule: 'T-APPROVED', text: 'You approved it and nothing new has arrived.' } as const;

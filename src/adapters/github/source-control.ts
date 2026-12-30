@@ -4,6 +4,7 @@
 // `refs/pull/<n>/head` (R10).
 
 import { decisionsAcross } from '../my-decisions.ts';
+import { readSignals, worstCheck } from '../signals.ts';
 import { AdapterError, type AdapterDeps, type AdapterDescriptor, type SignInCheck } from '../../contracts/shared.ts';
 import type {
   ChangedFileInfo,
@@ -151,6 +152,9 @@ function toComment(raw: Json): Comment {
   };
 }
 
+const STATUS_CHECK: Record<string, 'passed' | 'failed' | 'running'> = { success: 'passed', pending: 'running' };
+const RUN_CHECK: Record<string, 'passed' | 'ignored'> = { success: 'passed', neutral: 'ignored', skipped: 'ignored' };
+
 const ALLOWED: ReviewCapability[keyof ReviewCapability] = { allowed: true };
 
 export function createGithubSourceControl(deps: AdapterDeps): SourceControlProvider {
@@ -252,6 +256,44 @@ export function createGithubSourceControl(deps: AdapterDeps): SourceControlProvi
         stale: false, // core compares `commit` with the current head
         platformId: String(last.id),
       };
+    },
+
+    async reviewSignals(repo, number, headCommit) {
+      const base = `${API}/repos/${repoPath(repo)}`;
+      const commit = `${base}/commits/${encodeURIComponent(headCommit)}`;
+      return readSignals({
+        async checks() {
+          const runs = async (): Promise<Json[]> => {
+            const items: Json[] = [];
+            for (let page = 1; page <= PAGE_CAP; page += 1) {
+              const body = obj(await getJson(`${commit}/check-runs?per_page=100${page === 1 ? '' : `&page=${page}`}`));
+              const found = Array.isArray(body.check_runs) ? (body.check_runs as Json[]) : [];
+              items.push(...found);
+              if (found.length === 0 || items.length >= Number(body.total_count)) return items;
+            }
+            throw new AdapterError('truncated', GITHUB_ID);
+          };
+          const [combined, checkRuns] = await Promise.all([getJson(`${commit}/status?per_page=100`).then(obj), runs()]);
+          return worstCheck([
+            // With no statuses at all the combined state still says `pending`.
+            ...(Number(combined.total_count) > 0 ? [STATUS_CHECK[str(combined.state)] ?? ('failed' as const)] : []),
+            ...checkRuns.map((r) => (r.status !== 'completed' ? ('running' as const) : (RUN_CHECK[str(r.conclusion)] ?? ('failed' as const)))),
+          ]);
+        },
+        // REST has no resolved flag on a review comment (only GraphQL does, and reads here are GET only, VIII.3).
+        async threads() {
+          const comments = await getJson(`${base}/pulls/${number}/comments?per_page=1`);
+          if (!Array.isArray(comments)) throw new AdapterError('unavailable', GITHUB_ID);
+          return comments.length === 0 ? 'none' : 'unclear';
+        },
+        async changesRequested() {
+          const latest = new Map<string, string>();
+          for (const r of await getPages(`${base}/pulls/${number}/reviews?per_page=100`)) {
+            if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(str(r.state))) latest.set(str(obj(r.user).login).toLowerCase(), str(r.state));
+          }
+          return [...latest.values()].includes('CHANGES_REQUESTED');
+        },
+      });
     },
 
     async reviewCapability() {

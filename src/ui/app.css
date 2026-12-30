@@ -1245,7 +1245,7 @@ a.icon-button { color: var(--accent); border-radius: 4px; }
 .triage-tier > h3 { margin: 0; font-size: 1rem; }
 .triage-tier > h4 { margin: 0; padding: 8px 0; font-size: 0.9rem; border-top: 1px solid var(--border); }
 .triage-tier > p { margin: 6px 0 0; }
-.triage-tier > button { margin-top: 8px; }
+.triage-tier > button { margin: 8px 8px 0 0; }
 .triage-tier[data-tier="urgent"] { background: var(--urgent-bg); border-color: var(--urgent-border); }
 .triage-tier[data-tier="urgent"] > h3, .triage-tier[data-tier="urgent"] .triage-why { color: var(--urgent-fg); }
 .triage-tier[data-tier="urgent"] > h4, .triage-tier[data-tier="urgent"] .list > li { border-color: var(--urgent-border); }
