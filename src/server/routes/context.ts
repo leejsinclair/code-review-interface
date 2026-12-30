@@ -20,13 +20,18 @@ import {
   type SourceControlSettings,
   type TrackerSettings,
 } from '../../adapters/registry.ts';
+import { clearRequestMemo } from '../../adapters/request-memo.ts';
 import type { NetworkFetch } from '../../adapters/read-only-http.ts';
 import { appDataPaths } from '../../appdata.ts';
 import { ConfigError, loadConfig, saveConfig, type Config, type RegisteredPlatforms } from '../../config.ts';
-import type { Platforms, PullGroup, RiskClass, SessionDetail, SessionSummary, SignIn, SnapshotDetail, Workspace as WireWorkspace } from '../../contracts/http.ts';
+import type { Platforms, PullFacts, PullGroup, QuickApprovalBody, QuickApprovalResult, RiskClass, SessionDetail, SessionSummary, SignIn, SnapshotDetail, Workspace as WireWorkspace } from '../../contracts/http.ts';
 import { AdapterError, type PlatformId } from '../../contracts/shared.ts';
 import type { RepoRef } from '../../contracts/source-control.ts';
 import type { CredentialStore } from '../../credentials.ts';
+import { sameCommit } from '../../core/commits.ts';
+import { quickVerdict } from '../../core/quick-approval.ts';
+import type { ReviewActions } from '../../core/review-actions.ts';
+import { loadRuleset } from '../../core/risk/ruleset.ts';
 import type { PullCache } from '../../core/pull-cache.ts';
 import { createSessions, SessionError, type SessionEnvironment } from '../../core/sessions.ts';
 import type { Workspace } from '../../core/workspace.ts';
@@ -35,6 +40,8 @@ import type { Git } from '../../repo/git.ts';
 import { createRepositoryManager } from '../../repo/manager.ts';
 import type { ReviewStore } from '../../store/review-store.ts';
 import type { EventHub } from '../events.ts';
+import { requireWriteAccess } from '../reviewer.ts';
+import { mapped as mappedAction } from './review-actions.ts';
 import {
   defineRoutes,
   HttpError,
@@ -77,6 +84,8 @@ export type ContextRouteDeps = {
   pullCache?: PullCache;
   /** The highest risk class in a snapshot, for ordering Home's review queue; undefined when not classified. */
   highestRisk?: (sessionId: string, snapshotId: string) => RiskClass | undefined;
+  /** The review actions of a session, shared with the review-action routes; without it there is no quick approval. */
+  actionsFor?: (sessionId: string) => Promise<ReviewActions>;
 };
 
 /** What GET handlers may call: reads only. */
@@ -87,6 +96,7 @@ export interface ContextReader {
   workspace(): WireWorkspace;
   /** One group per matched repository, or the one named (Retry). */
   pulls(repository?: string, options?: { cached?: boolean }): Promise<PullGroup[]>;
+  facts(repository: string): Promise<PullFacts[]>;
   sessions(): SessionSummary[];
   detail(sessionId: string): SessionDetail;
   snapshot(sessionId: string, snapshotId: string): SnapshotDetail;
@@ -100,6 +110,7 @@ export interface ContextWriter {
   rescan(): WireWorkspace;
   cancelDiscovery(): Promise<{ wasRunning: boolean; workspace: WireWorkspace }>;
   start(repository: string, prNumber: number): Promise<{ created: boolean; detail: SessionDetail }>;
+  approve(body: QuickApprovalBody): Promise<QuickApprovalResult>;
   open(sessionId: string): Promise<SessionDetail>;
   refresh(sessionId: string): Promise<SessionDetail>;
   close(sessionId: string): Promise<void>;
@@ -185,6 +196,7 @@ export function createContextRoutes(deps: ContextRouteDeps): RouteModule<Views> 
     store: deps.store,
     manager: createRepositoryManager({ git: deps.git, workspacesDir: appDataPaths(deps.appDataDir).workspaces }),
     environmentFor,
+    ruleset: () => loadRuleset(deps.appDataDir),
     matched: () => deps.workspace.matched(),
     ...(deps.pullCache === undefined ? {} : { pullCache: deps.pullCache }),
     availability: (repo) => deps.workspace.availability(repo),
@@ -250,6 +262,10 @@ export function createContextRoutes(deps: ContextRouteDeps): RouteModule<Views> 
       await requireSignedIn();
       return sessions.listPulls(repository, options);
     },
+    async facts(repository) {
+      await requireSignedIn();
+      return sessions.facts(repository);
+    },
     sessions: () => sessions.list(),
     detail: (id) => sessions.detail(id),
     snapshot: (id, snapshotId) => sessions.snapshot(id, snapshotId),
@@ -280,6 +296,45 @@ export function createContextRoutes(deps: ContextRouteDeps): RouteModule<Views> 
       const platform = (await requireConfig()).workspace.platform;
       await requireSignedIn();
       return sessions.start({ platform, id: repository }, prNumber);
+    },
+    async approve({ repository, prNumber, expectedHead, requestId }) {
+      const { actionsFor } = deps;
+      if (actionsFor === undefined) throw new HttpError('not_found', 'No such route.');
+      const platform = (await requireConfig()).workspace.platform;
+      await requireSignedIn();
+      const matched = deps.workspace.matched().find((r) => r.id.toLowerCase() === repository.toLowerCase());
+      if (matched === undefined) throw new HttpError('not_found', 'No such repository under the base folder.');
+      const repo: RepoRef = { platform, id: matched.id };
+
+      // The list can be minutes old: the head, the rules and the signals are read again before anything is posted.
+      const { pr, facts } = await sessions.factsNow(repo, prNumber);
+      const moved = (): HttpError => new HttpError('conflict', 'The pull request has new commits since the list loaded. Nothing was posted.');
+      if (pr.state !== 'open') throw new HttpError('conflict', 'This pull request is not open. Nothing was posted.');
+      if (pr.draft === true) throw new HttpError('conflict', 'This pull request is a draft now. Nothing was posted.');
+      if (!sameCommit(pr.headCommit, expectedHead)) throw moved();
+      const inForce = (s: SessionSummary | undefined): RiskClass | undefined => (s !== undefined && s.latestHeadCommit === pr.headCommit ? s.highestRisk : undefined) ?? facts.risk;
+      const check = (risk: RiskClass | undefined) => {
+        const verdict = quickVerdict(facts, risk);
+        if (!verdict.eligible) throw new HttpError('conflict', `Not a quick approval any more. ${verdict.blocks.join(' ')} Nothing was posted.`);
+        return verdict;
+      };
+      const existing = sessions.list().find((s) => s.platform === platform && s.repository.toLowerCase() === repo.id.toLowerCase() && s.prNumber === prNumber);
+      if (check(inForce(existing)).mustOpen && existing?.latestHeadCommit !== pr.headCommit) {
+        throw new HttpError('conflict', 'No rule matched some of its files. Open it before approving. Nothing was posted.');
+      }
+      await requireWriteAccess(deps.credentials, platform);
+      let sessionId = existing?.sessionId;
+      if (sessionId === undefined) {
+        // The record of the approval belongs to a session, which stores the files as approved.
+        const started = (await sessions.start(repo, prNumber, { quiet: true })).detail;
+        sessionId = started.sessionId;
+        if (started.latestHeadCommit !== pr.headCommit) throw moved();
+        check(inForce(started));
+      }
+      const actions = await actionsFor(sessionId);
+      // The reads above are remembered for this request; the head is checked once more on the platform.
+      clearRequestMemo();
+      return { ...(await actions.perform({ action: { kind: 'approve' }, expectedHead: pr.headCommit, requestId })), sessionId };
     },
     open: (id) => sessions.open(id),
     refresh: (id) => sessions.refresh(id),
@@ -335,6 +390,29 @@ export function createContextRoutes(deps: ContextRouteDeps): RouteModule<Views> 
           const group = groups[0];
           if (group === undefined) throw new HttpError('not_found', 'No such repository under the base folder.');
           ctx.json(group);
+        },
+      },
+      {
+        method: 'GET',
+        pattern: '/api/pulls/facts',
+        handler: (ctx) => {
+          const repository = ctx.query.get('repository');
+          if (repository === null) throw new HttpError('invalid_request', 'repository is required.');
+          return mapped(true, () => ctx.deps.reader.facts(repository));
+        },
+      },
+      {
+        method: 'POST',
+        pattern: '/api/pulls/approve',
+        handler: async (ctx) => {
+          const body = requireObject(ctx.body, 'The request', ['repository', 'prNumber', 'expectedHead', 'requestId']);
+          const request: QuickApprovalBody = {
+            repository: requireString(body, 'repository', { maxLength: 512 }),
+            prNumber: requirePositiveInt(body, 'prNumber'),
+            expectedHead: requireString(body, 'expectedHead', { maxLength: 256 }),
+            requestId: requireString(body, 'requestId', { maxLength: 256 }),
+          };
+          ctx.json(await mapped(true, () => mappedAction(() => write(ctx).approve(request))), 200);
         },
       },
       { method: 'GET', pattern: '/api/sessions', handler: (ctx) => ctx.deps.reader.sessions() },

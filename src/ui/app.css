@@ -61,6 +61,11 @@
   --diff-remove-bg: #fdecee;
   --diff-selected-bg: #fff4c2;
 
+  /* Red means Urgent and nothing else on Home (specs/009-priority-tiers). */
+  --urgent-fg: #b42318;
+  --urgent-bg: #fdf2f0;
+  --urgent-border: #eebbb4;
+
   --radius: 6px;
   --gap: 16px;
   --gutter: 32px;
@@ -79,6 +84,10 @@
     --accent: #5b8def;
     --accent-fg: #0d0f11;
     --focus: #7aa5ff;
+
+    --urgent-fg: #ff8f80;
+    --urgent-bg: #2a1a19;
+    --urgent-border: #6b362f;
 
     --found-fg: #86e0a5;
     --found-bg: #13291c;
@@ -1229,6 +1238,30 @@ a.icon-button { color: var(--accent); border-radius: 4px; }
 @media (max-width: 760px) {
   .list > li.queue-row { grid-template-columns: 6.5rem minmax(0, 1fr) auto; row-gap: 4px; }
   .queue-meta, .queue-flags { grid-column: 2 / 3; justify-content: flex-start; }
+}
+
+/* Home's priority tiers (feature 009). */
+.triage-tier { border: 1px solid var(--border); border-radius: 8px; padding: 10px 16px; }
+.triage-tier > h3 { margin: 0; font-size: 1rem; }
+.triage-tier > h4 { margin: 0; padding: 8px 0; font-size: 0.9rem; border-top: 1px solid var(--border); }
+.triage-tier > p { margin: 6px 0 0; }
+.triage-tier > button { margin: 8px 8px 0 0; }
+.triage-tier[data-tier="urgent"] { background: var(--urgent-bg); border-color: var(--urgent-border); }
+.triage-tier[data-tier="urgent"] > h3, .triage-tier[data-tier="urgent"] .triage-why { color: var(--urgent-fg); }
+.triage-tier[data-tier="urgent"] > h4, .triage-tier[data-tier="urgent"] .list > li { border-color: var(--urgent-border); }
+.list > li.triage-row {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr) auto 8.5rem auto;
+  align-items: center;
+  column-gap: 12px;
+}
+.triage-main { min-width: 0; overflow-wrap: anywhere; }
+.triage-why, .triage-meta, .triage-quiet, .triage-unclassified { font-size: 0.9rem; }
+.triage-flags, .triage-actions { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
+.triage-row[aria-busy="true"] { opacity: 0.6; }
+@media (max-width: 760px) {
+  .list > li.triage-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+  .triage-main { grid-column: 1 / -1; grid-row: 2; }
 }
 
 /* Risk classes (feature 004). A class is told apart by its word, its icon and its shape as well as by colour

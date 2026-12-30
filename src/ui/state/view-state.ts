@@ -42,6 +42,10 @@ export type DashboardViewState = {
   hideApproved: boolean;
   /** Review queue lanes the reviewer has collapsed; only "approved" is collapsed by default. */
   collapsedLanes: string[];
+  /** How the open pull requests are arranged. */
+  arrange: 'priority' | 'issue';
+  /** Priority tiers the reviewer has opened past their first rows. */
+  expandedTiers: string[];
 };
 
 const CATEGORIES: readonly Category[] = ['what', 'why', 'how', 'whatif', 'risk', 'requirement'];
@@ -184,7 +188,7 @@ export function clearSession(id: string): void {
 }
 
 function parseDashboard(x: unknown): DashboardViewState {
-  const d: DashboardViewState = { text: '', repository: null, scroll: 0, collapsedGroups: [], hideApproved: true, collapsedLanes: ['approved'] };
+  const d: DashboardViewState = { text: '', repository: null, scroll: 0, collapsedGroups: [], hideApproved: true, collapsedLanes: ['approved'], arrange: 'priority', expandedTiers: [] };
   if (!isObj(x) || x.v !== 1) return d;
   return {
     text: isStr(x.text) ? x.text.trim().slice(0, DASHBOARD_TEXT_MAX) : d.text,
@@ -193,6 +197,8 @@ function parseDashboard(x: unknown): DashboardViewState {
     collapsedGroups: Array.isArray(x.collapsedGroups) ? [...new Set(x.collapsedGroups.filter(isStr))].slice(0, COLLAPSED_GROUPS_MAX) : [],
     hideApproved: x.hideApproved !== false,
     collapsedLanes: Array.isArray(x.collapsedLanes) ? [...new Set(x.collapsedLanes.filter(isStr))].slice(0, COLLAPSED_LANES_MAX) : d.collapsedLanes,
+    arrange: x.arrange === 'issue' ? 'issue' : 'priority',
+    expandedTiers: Array.isArray(x.expandedTiers) ? [...new Set(x.expandedTiers.filter(isStr))].slice(0, COLLAPSED_LANES_MAX) : [],
   };
 }
 
@@ -214,5 +220,7 @@ function pick(p: Partial<DashboardViewState>): Partial<DashboardViewState> {
   if ('collapsedGroups' in p) o.collapsedGroups = p.collapsedGroups;
   if ('hideApproved' in p) o.hideApproved = p.hideApproved;
   if ('collapsedLanes' in p) o.collapsedLanes = p.collapsedLanes;
+  if ('arrange' in p) o.arrange = p.arrange;
+  if ('expandedTiers' in p) o.expandedTiers = p.expandedTiers;
   return o;
 }

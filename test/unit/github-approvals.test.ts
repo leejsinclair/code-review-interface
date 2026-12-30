@@ -1,9 +1,10 @@
-// GitHub approvedByMe: only the signed-in user's latest real review counts, and only when it is APPROVED.
+// GitHub myDecisions: only the signed-in user's latest real review counts, and only when it is APPROVED.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { approvedIn } from '../helpers/decisions.ts';
 import { createGithubSourceControl } from '../../src/adapters/github/source-control.ts';
 
-type Review = { user: { login: string }; state: string };
+type Review = { user: { login: string }; state: string; commit_id?: string };
 const review = (login: string, state: string): Review => ({ user: { login }, state });
 
 function adapter(reviews: Record<number, Review[]>) {
@@ -30,7 +31,7 @@ test('approved counts; unreviewed, comment-only and other people\'s approvals do
     3: [review('alice-dev', 'COMMENTED')],
     4: [review('bob', 'APPROVED')],
   });
-  assert.deepEqual([...(await sc.approvedByMe(repo, [1, 2, 3, 4]))], [1]);
+  assert.deepEqual(approvedIn(await sc.myDecisions(repo, [1, 2, 3, 4])), [1]);
 });
 
 test('a later change request or dismissal cancels an approval; a later comment does not', async () => {
@@ -40,13 +41,13 @@ test('a later change request or dismissal cancels an approval; a later comment d
     3: [review('alice-dev', 'APPROVED'), review('alice-dev', 'COMMENTED')],
     4: [review('alice-dev', 'CHANGES_REQUESTED'), review('alice-dev', 'APPROVED')],
   });
-  assert.deepEqual([...(await sc.approvedByMe(repo, [1, 2, 3, 4]))].sort(), [3, 4]);
+  assert.deepEqual(approvedIn(await sc.myDecisions(repo, [1, 2, 3, 4])).sort(), [3, 4]);
 });
 
 test('the signed-in user is looked up once however many lists are checked', async () => {
   const { sc, urls } = adapter({ 1: [review('alice-dev', 'APPROVED')] });
-  await sc.approvedByMe(repo, [1]);
-  await sc.approvedByMe(repo, [1]);
+  await sc.myDecisions(repo, [1]);
+  await sc.myDecisions(repo, [1]);
   assert.equal(urls.filter((u) => u.endsWith('/user')).length, 1);
 });
 
@@ -60,7 +61,7 @@ test('one pull request whose reviews cannot be read does not hide the others\' a
       return json([review('alice-dev', 'APPROVED')]);
     },
   } as never);
-  assert.deepEqual([...(await sc.approvedByMe(repo, [1, 2, 3]))].sort(), [1, 3]);
+  assert.deepEqual(approvedIn(await sc.myDecisions(repo, [1, 2, 3])).sort(), [1, 3]);
 });
 
 test('a failed sign-in lookup is not remembered: the next call tries again', async () => {
@@ -76,11 +77,11 @@ test('a failed sign-in lookup is not remembered: the next call tries again', asy
       return new Response(JSON.stringify([review('alice-dev', 'APPROVED')]), { headers: { 'content-type': 'application/json' } });
     },
   } as never);
-  await assert.rejects(sc.approvedByMe(repo, [1]));
-  assert.deepEqual([...(await sc.approvedByMe(repo, [1]))], [1]);
+  await assert.rejects(sc.myDecisions(repo, [1]));
+  assert.deepEqual(approvedIn(await sc.myDecisions(repo, [1])), [1]);
 });
 
-test('approvedByMe goes through the shared helper: every check failing is unavailable', async () => {
+test('myDecisions goes through the shared helper: every check failing is unavailable', async () => {
   const sc = createGithubSourceControl({
     authorize: (r: Request) => r,
     fetch: async (url: string) => {
@@ -88,5 +89,13 @@ test('approvedByMe goes through the shared helper: every check failing is unavai
       throw new Error('network down');
     },
   } as never);
-  await assert.rejects(sc.approvedByMe(repo, [1, 2]), (e: unknown) => (e as { code?: string }).code === 'unavailable');
+  await assert.rejects(sc.myDecisions(repo, [1, 2]), (e: unknown) => (e as { code?: string }).code === 'unavailable');
+});
+
+test('a change request is reported with the commit it was made on; a dismissed one is no decision (spec 009)', async () => {
+  const { sc } = adapter({
+    1: [{ ...review('alice-dev', 'CHANGES_REQUESTED'), commit_id: 'ABC1234' }],
+    2: [review('alice-dev', 'CHANGES_REQUESTED'), review('alice-dev', 'DISMISSED')],
+  });
+  assert.deepEqual([...(await sc.myDecisions(repo, [1, 2]))], [[1, { kind: 'changes_requested', commit: 'abc1234' }]]);
 });

@@ -68,8 +68,11 @@ function fakePlatform(sandbox: GitSandbox) {
     cloneLocations: () => ['code.example.test/acme/widgets'],
     pullRequestUrl: (_repo, number) => `https://code.example.test/acme/widgets/pull/${number}`,
     repositoryForRemote: (remote: string) => (remote === 'code.example.test/acme/widgets' ? 'acme/widgets' : null),
-    async approvedByMe() {
-      return new Set<number>();
+    async reviewSignals() {
+      return { checks: null, threads: null, changesRequested: null };
+    },
+    async myDecisions() {
+      return new Map();
     },
     async listOpenPullRequests() {
       calls.push('list');
@@ -483,4 +486,17 @@ test('T014 a failing onSnapshotStored does not fail snapshot creation (V.4)', as
   assert.equal(detail.snapshots.length, 1);
   assert.equal(h.snapshotsStored.length, 1);
   assert.equal(h.store.readSnapshot(detail.snapshots[0]?.snapshotId ?? '') !== null, true);
+});
+
+test('010 a quiet start stores the snapshot only; the first open creates the workspace and starts the AI work, once', async (t) => {
+  const h = await harness(t);
+  await h.sandbox.openPr({ number: 1, branch: 'feature/sub', files: { 'src/util.js': UTIL_V2 } });
+  h.platform.publish(1);
+  const { detail } = await h.sessions.start({ platform: SOURCE, id: 'acme/widgets' }, 1, { quiet: true });
+  assert.equal(h.snapshotsStored.length, 1);
+  assert.deepEqual([h.snapshotsTaken.length, detail.workspaceReady], [0, false]);
+  assert.equal((await h.sessions.open(detail.sessionId)).workspaceReady, true);
+  assert.equal(h.snapshotsTaken.length, 1);
+  await h.sessions.open(detail.sessionId);
+  assert.equal(h.snapshotsTaken.length, 1);
 });

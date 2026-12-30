@@ -78,6 +78,8 @@ export function createWriteFetch(options: WriteFetchOptions): WriteFetch {
       response = await network(url, request);
     } catch (cause) {
       clearRequestMemo();
+      // Refused before the network, e.g. the sign-in has no write access: keep the reason.
+      if (cause instanceof AdapterError) throw cause;
       throw new AdapterError('unavailable', platform, `${platform}: network request failed`, { cause });
     }
     // A write, successful or not, may have changed what a read returns (FR-017).

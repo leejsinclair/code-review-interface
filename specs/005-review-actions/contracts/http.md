@@ -36,7 +36,8 @@ Response 200:
 Errors, each `{ code, message, platformMessage? }`. The text typed in the box is never cleared by the client on error.
 - 400 `invalid_body`: empty or whitespace-only text, missing message on `request_changes`.
 - 401 `unauthorized`.
-- 403 `forbidden`: not the author, no access (`canReview.reason`), or missing write scope.
+- 403 `forbidden`: not the author, no access (`canReview.reason`).
+- 403 `write_access_required`, with `platform`: the stored sign-in was not given write access. Checked before anything is read or recorded. The client shows a token form in place and keeps the typed text.
 - 409 `conflict`: head moved since the reviewer's view ("out of date"), or the pull request is not open (message "pull request is not open"). Applies to every action, including withdraw, edit, delete and reply. Nothing is posted.
 - 409 `in_flight`: another write on this PR is running.
 - 422 `rejected`; 429 `rate_limited`; 502 `unavailable`.

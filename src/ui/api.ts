@@ -19,7 +19,10 @@ import type {
   PlatformId,
   Platforms,
   ProviderStatus,
+  PullFacts,
   PullGroup,
+  QuickApprovalBody,
+  QuickApprovalResult,
   Question,
   ReviewActionBody,
   ReviewActionResult,
@@ -184,6 +187,16 @@ export function listPullGroups(repository: string): Promise<PullGroup>;
 export function listPullGroups(repository?: string): Promise<PullGroup[] | PullGroup> {
   if (repository === undefined) return request<PullGroup[]>('GET', '/api/pulls');
   return request<PullGroup>('GET', withQuery('/api/pulls', { repository }));
+}
+
+/** The rules, checks, threads and change requests of a repository's open pull requests. Slow on the first read. */
+export function listPullFacts(repository: string): Promise<PullFacts[]> {
+  return request<PullFacts[]>('GET', withQuery('/api/pulls/facts', { repository }));
+}
+
+/** Posts the reviewer's approval of one listed pull request. */
+export function approvePull(body: QuickApprovalBody): Promise<QuickApprovalResult> {
+  return request<QuickApprovalResult>('POST', '/api/pulls/approve', body);
 }
 
 /** The last known list per repository, with no platform call; empty before the first fresh list. */

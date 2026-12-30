@@ -96,12 +96,16 @@ export function parseReviewActionBody(value: unknown): ReviewActionBody {
   return { action: parseReviewAction(o['action']), expectedHead: text(o, 'expectedHead', false, MAX_ID)!, requestId: text(o, 'requestId', false, MAX_ID)! };
 }
 
-async function mapped<T>(work: () => Promise<T>): Promise<T> {
+/** Turns a refused review action into its HTTP error. */
+export async function mapped<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
     if (error instanceof ReviewActionError) {
-      throw new HttpError(error.code, error.message, error.platformMessage === undefined ? {} : { platformMessage: error.platformMessage });
+      throw new HttpError(error.code, error.message, {
+        ...(error.platform === undefined ? {} : { platform: error.platform }),
+        ...(error.platformMessage === undefined ? {} : { platformMessage: error.platformMessage }),
+      });
     }
     throw error;
   }

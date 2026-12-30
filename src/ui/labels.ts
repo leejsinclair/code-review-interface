@@ -6,7 +6,7 @@
 // tracker platform, so it comes from the server (the tracker adapter) as the
 // reason string on the issue row, and the UI shows that string as text.
 
-import type { SpecRule } from '../contracts/http.ts';
+import type { PullFacts, SpecRule } from '../contracts/http.ts';
 
 export type ClaimLabel = 'evidence' | 'inference';
 export type QuestionCategory = 'what' | 'why' | 'how' | 'whatif' | 'risk' | 'requirement';
@@ -90,6 +90,51 @@ export const DASHBOARD_LABELS = {
   refreshing: 'Updating…',
   refreshFailed: 'The list could not be updated, so the last known pull requests are shown.',
 } as const;
+
+/** Home's priority tiers (specs/009-priority-tiers). */
+export const TRIAGE_LABELS = {
+  tier: { urgent: 'Urgent', quick: 'Quick approvals', important: 'Important', info: 'Information only' },
+  summary: { urgent: 'need you now', quick: 'quick to approve', important: 'to plan for', info: 'for information' },
+  empty: { urgent: 'Nothing is urgent right now.', quick: 'No pull request qualifies right now.', important: 'Nothing is waiting for your judgement.', info: 'Nothing here.' },
+  arrange: 'Arrange by',
+  byPriority: 'Priority',
+  byIssue: 'Issue',
+  notClassified: 'Not classified',
+  late: 'Quiet for 2 working days or more',
+  quietTitle: 'Working days since the last activity',
+  labelsMissing: 'The platform reports no labels, so a pull request cannot be marked urgent for a security or compliance label.',
+} as const;
+
+/** The quick approvals lane (specs/010-quick-approvals): candidates for reduced review, never a verdict. */
+export const QUICK_LABELS = {
+  note: (platformName: string): string => `Candidates for reduced review. Each Approve posts your approval of the listed commit on ${platformName}.`,
+  reading: 'Reading the files, checks and threads of the open pull requests…',
+  failed: (repositories: readonly string[]): string => `Could not read the files, checks and threads of ${repositories.join(', ')}, so none of its pull requests is listed here.`,
+  mustOpen: 'Open it first, then approve.',
+  clear: 'Clear finished rows',
+  approveOn: (number: number, title: string, platformName: string): string => `Approve #${number} ${title} on ${platformName}`,
+  withdrawOn: (number: number, platformName: string): string => `Withdraw your approval of #${number} on ${platformName}`,
+} as const;
+
+/** What a path rule found, in a few words. A rule not listed shows its own id. */
+const QUICK_RULES: Readonly<Record<string, string>> = {
+  'R-LOCKFILE': 'lockfile',
+  'R-GENERATED': 'generated',
+  'R-COMMENT-ONLY': 'comments or whitespace only',
+  'R-RENAME-ONLY': 'renamed only',
+  'R-TEST': 'test',
+};
+const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** Why a pull request is in the lane: what the rules found, then what the platform reported. */
+export function quickReason(facts: PullFacts): string {
+  const found = facts.rules.map((r) => `${QUICK_RULES[r.id] ?? r.id} (${r.files})`);
+  const unmatched = facts.unmatched === 0 ? '' : ` No rule matched ${count(facts.unmatched, 'file', 'files')}.`;
+  return `${count(facts.files, 'file', 'files')}, +${facts.linesAdded} −${facts.linesRemoved}${found.length === 0 ? '' : `: ${found.join(', ')}`}.${unmatched} Checks passed, no open threads.`;
+}
+
+/** The rule for a pull request the reviewer already approved: their own decision, never a verdict of this tool. */
+export const TRIAGE_OWN_APPROVAL = { rule: 'T-APPROVED', text: 'You approved it and nothing new has arrived.', commitUnknown: 'You approved it. The platform cannot tell whether commits followed.' } as const;
 
 export const PR_FLAG_LABELS = { approved: 'Approved', stale: 'Stale', newCommits: 'New commits' } as const;
 
@@ -194,6 +239,17 @@ export const BADGE_GLYPHS = {
   olderHead: '⟲',
   readOnly: '🔒︎',
   prStatus: '●',
+} as const;
+
+/** Signing in to read, and the write access a review action asks for on first use (constitution X.11). */
+export const SIGNIN_LABELS = {
+  state: { 'signed-in': 'Signed in', 'signed-out': 'Not signed in', expired: 'Sign-in expired: sign in again' },
+  why: 'You are asked to sign in because a platform refused a request or you have not signed in to it yet. Sign-in is read-only. You are asked for write access the first time you comment or approve.',
+  readNeeds: (platformName: string): string => `The workbench needs your ${platformName} sign-in to read pull requests and issues.`,
+  writeNeeds: (platformName: string, needs: string | undefined): string => `To post your own comments and decisions on ${platformName}, enter ${needs ?? 'a token with write access'}. It replaces the stored one.`,
+  signIn: 'Sign in',
+  allowWrite: 'Allow write access',
+  writeDone: 'Write access is on. Try again.',
 } as const;
 
 /** Review-action labels (feature 005, contracts/ui.md). Buttons name the action; "Reject" is never shown. */

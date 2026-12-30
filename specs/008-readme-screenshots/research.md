@@ -60,7 +60,7 @@
 
 **Decision**:
 - `GITLAB_URL` and `GITLAB_TOKEN` (the root token) come from the environment, with the existing defaults. The script uses the root token only to mint a `demo-reviewer` token and revokes that token at the end, so the signed-in account on screen is "Demo Reviewer".
-- The page clock is pinned to the newest demo merge request's `created_at` plus one hour, so ages read "1 hour ago" and stay stable across reruns.
+- The page clock is pinned to the oldest demo merge request's `created_at` plus one hour, so ages stay stable across reruns and a merge request added to an existing demo does not make the others look quiet.
 - Clones go in `<os tmpdir>/prwb-demo/`, so every path the UI shows is inside the demo folder.
 **Rationale**: SC-004 rules out a real name or token on screen. The default `PINNED_NOW` (2026-11-10) comes before the seed date and would show negative ages.
 

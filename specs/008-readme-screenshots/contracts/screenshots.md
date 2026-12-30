@@ -34,7 +34,7 @@ The screenshot run never reads the user's config, app data or keychain. It uses 
 | `screenshots` success | one line per file written: `docs/screenshots/<file>` | 0 |
 | `screenshots`, a view not ready | the files written, then one line per failure: `<view>: <reason>`; the previous `<file>` is kept | 1 |
 
-`<kind>` is one of `group`, `user`, `project`, `issue`, `merge_request`, `note`, `approval`.
+`<kind>` is one of `group`, `user`, `project`, `issue`, `merge_request`, `status`, `note`, `approval`.
 
 ## 2. Test-only exports (`test/demo/`)
 
@@ -98,17 +98,19 @@ The live test `test/gitlab/demo.test.ts` calls `seed({ group: 'prwb-demo/it-demo
 | `storefront!3` | branch `014-discount-codes`, "Add discount codes"; no issue reference | `specs/014-discount-codes/discount-codes.spec.md`, `specs/014-discount-codes/tests/tdd-evidence.md`, `src/cart/discounts.ts`, `test/cart/discounts.test.ts` | specification alignment |
 | `storefront!4` | "Fix cart total rounding", description `Closes #1` | `src/cart/total.ts` | comments and replies |
 | `storefront!5` | "Tidy README badges", approved by `demo-reviewer` | `README.md` | review decision |
+| `storefront!6` | "Refresh the zod lockfile entry", with a passing `unit tests` commit status | `package-lock.json` | quick approvals |
 | `billing-api!1` | "Add invoice export" | `src/invoices/export.ts`, `src/invoices/csv.ts` | a second repository in the review queue |
 
 Merge requests are found by source branch. Branch content is pushed only when the branch is missing. No demo name starts with `it-`.
 
 ## 4. Screenshot views and files
 
-All images: PNG, 1440×900, light theme, in `docs/screenshots/`, linked from README by relative path (`docs/screenshots/<file>`). The page clock is pinned to the newest demo merge request's `created_at` plus one hour. Clones live under `<os tmpdir>/prwb-demo/`.
+All images: PNG, 1440×900 unless the table says otherwise, light theme, in `docs/screenshots/`, linked from README by relative path (`docs/screenshots/<file>`). The page clock is pinned to the oldest demo merge request's `created_at` plus one hour. Clones live under `<os tmpdir>/prwb-demo/`.
 
 | View (`name`) | File | README feature | Merge request | Route | Ready selector |
 |---|---|---|---|---|---|
-| `review-queue` | `review-queue.png` | Review queue | all | `#/` | `[data-testid="pr-list"]` |
+| `review-queue` | `review-queue.png` | Review queue | all | `#/` | `[data-testid="quick-approve"]` |
+| `quick-approvals` | `quick-approvals.png` (the lane only) | Quick approvals | `storefront!6` | `#/` | `[data-testid="quick-withdraw"]`, after clicking `[data-testid="quick-approve"]`; the approval is withdrawn after the capture |
 | `overview-summary` | `overview-summary.png` | Overview summary | `storefront!1` | `#/sessions/:sessionId` | `[data-testid="summaries"]` |
 | `review-focus` | `review-focus.png` | Review focus | `storefront!1` | `#/sessions/:sessionId` | `[data-testid="review-focus"]` |
 | `diff-risk` | `diff-risk.png` | Diff with risk | `storefront!1` | `#/sessions/:sessionId/diff?path=src%2Fauth%2Fsession.ts` | `[data-testid="file-risk"]` |

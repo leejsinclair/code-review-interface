@@ -4,6 +4,7 @@
 
 import type { AdapterDescriptor, PlatformId } from './shared.ts';
 import type { RestrictionId } from './ai-provider.ts';
+import type { ReviewSignals } from './source-control.ts';
 import type { Anchor, Comment, ReviewCapability, ReviewDecision } from './source-control-writer.ts';
 
 export type { PlatformId } from './shared.ts';
@@ -35,6 +36,8 @@ export type ErrorCode =
   | 'invalid_body'
   | 'unauthorized'
   | 'forbidden'
+  /** The stored sign-in was not given write access; `platform` names it. The client asks for it in place. */
+  | 'write_access_required'
   | 'conflict'
   | 'in_flight'
   | 'rejected'
@@ -62,6 +65,7 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
   invalid_body: 400,
   unauthorized: 401,
   forbidden: 403,
+  write_access_required: 403,
   conflict: 409,
   in_flight: 409,
   rejected: 422,
@@ -202,6 +206,17 @@ export type PullSummary = {
   updatedAt: string;
   /** True when the signed-in reviewer has approved this pull request and it is not yet merged. */
   approvedByMe?: boolean;
+  /** True when the signed-in reviewer's current decision asks for changes. */
+  changesRequestedByMe?: boolean;
+  /** The commit that decision was made on, when the platform reports it. Compare by prefix. */
+  decisionCommit?: string;
+  /** True when the signed-in reviewer opened this pull request. */
+  mine?: boolean;
+  draft?: boolean;
+  /** Absent when the platform reports no labels; an empty list means it has none. */
+  labels?: string[];
+  /** True when the source branch lives in another repository. */
+  fromFork?: boolean;
   /** Present when a session exists. */
   sessionId?: string;
   /** The pull request's head commit as the list reports it. It may be an abbreviated prefix of the full sha; compare by prefix, not equality. */
@@ -209,6 +224,32 @@ export type PullSummary = {
   /** The pull request's page on the platform, opened in a new browser tab. */
   webUrl?: string;
 };
+
+/** What Home learns about one listed pull request after the list has loaded (specs/010-quick-approvals). */
+export type PullFacts = {
+  number: number;
+  /** The head these facts are about; it may be abbreviated, as on the list. */
+  headCommit: string;
+  /** The highest class the path rules give a file. Absent when the files could not be classified. */
+  risk?: RiskClass;
+  files: number;
+  linesAdded: number;
+  linesRemoved: number;
+  /** Rules that applied, with the number of files each applied to. */
+  rules: { id: string; files: number }[];
+  /** Files no rule matched. */
+  unmatched: number;
+  /** The reviewer's rule file has entries that were not used, so a rule may be missing. */
+  rulesIncomplete?: true;
+  /** Set when the files could not be classified: why. */
+  unclassified?: string;
+  /** Absent when they were not read, because the files already keep it out of quick approvals. */
+  signals?: ReviewSignals;
+};
+
+/** `POST /api/pulls/approve`: the signed-in reviewer's approval of one listed pull request, on one click. */
+export type QuickApprovalBody = { repository: string; prNumber: number; expectedHead: string; requestId: string };
+export type QuickApprovalResult = ReviewActionResult & { sessionId: string };
 
 export type PullGroup = {
   repository: string;

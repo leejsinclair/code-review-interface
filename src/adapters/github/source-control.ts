@@ -3,7 +3,8 @@
 // through `authorize` (R6). A PR head, including a fork's, is fetched from the base repository's
 // `refs/pull/<n>/head` (R10).
 
-import { approvedAcross } from '../approved-by-me.ts';
+import { decisionsAcross } from '../my-decisions.ts';
+import { readSignals, worstCheck } from '../signals.ts';
 import { AdapterError, type AdapterDeps, type AdapterDescriptor, type SignInCheck } from '../../contracts/shared.ts';
 import type {
   ChangedFileInfo,
@@ -28,6 +29,7 @@ export const GITHUB_DESCRIPTOR: AdapterDescriptor = {
   id: GITHUB_ID,
   displayName: 'GitHub',
   signInFields: [{ name: 'secret', label: 'Personal access token', secret: true }],
+  writeAccess: 'a fine-grained token with read and write access to pull requests, or a classic token with the repo scope',
 };
 
 type Json = Record<string, unknown>;
@@ -79,8 +81,14 @@ function toPullRequest(raw: Json): PullRequestInfo {
     headCommit: str(obj(raw.head).sha).toLowerCase(),
     state: state === 'open' ? 'open' : raw.merged === true || raw.merged_at ? 'merged' : 'closed',
     updatedAt: iso(raw.updated_at),
+    draft: raw.draft === true,
+    labels: Array.isArray(raw.labels) ? raw.labels.map((l) => str(obj(l).name)) : [],
+    // A deleted fork leaves `head.repo` null.
+    fromFork: str(obj(obj(raw.head).repo).full_name).toLowerCase() !== str(obj(obj(raw.base).repo).full_name).toLowerCase(),
   };
 }
+
+const LISTED_KIND: Record<string, ReviewDecision['kind']> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes_requested' };
 
 const STATUS: Record<string, ChangedFileStatus> = {
   added: 'added',
@@ -145,6 +153,9 @@ function toComment(raw: Json): Comment {
   };
 }
 
+const STATUS_CHECK: Record<string, 'passed' | 'failed' | 'running'> = { success: 'passed', pending: 'running' };
+const RUN_CHECK: Record<string, 'passed' | 'ignored'> = { success: 'passed', neutral: 'ignored', skipped: 'ignored' };
+
 const ALLOWED: ReviewCapability[keyof ReviewCapability] = { allowed: true };
 
 export function createGithubSourceControl(deps: AdapterDeps): SourceControlProvider {
@@ -206,13 +217,17 @@ export function createGithubSourceControl(deps: AdapterDeps): SourceControlProvi
       return raw.map(toPullRequest);
     },
 
-    async approvedByMe(repo, numbers) {
+    async myDecisions(repo, numbers) {
       const login = await myLogin();
-      return approvedAcross(GITHUB_ID, numbers, async (number) => {
+      return decisionsAcross(GITHUB_ID, numbers, async (number) => {
         const reviews = await getPages(`${API}/repos/${repoPath(repo)}/pulls/${number}/reviews?per_page=100`);
         // Reviews arrive oldest first; comments do not change the verdict, so only my last real one counts.
         const mine = reviews.filter((r) => str(obj(r.user).login).toLowerCase() === login && str(r.state) !== 'COMMENTED' && str(r.state) !== 'PENDING');
-        return str(mine.at(-1)?.state) === 'APPROVED';
+        const last = mine.at(-1);
+        const kind = LISTED_KIND[str(last?.state)];
+        if (last === undefined || kind === undefined) return null;
+        const commit = str(last.commit_id).toLowerCase();
+        return commit === '' ? { kind } : { kind, commit };
       });
     },
 
@@ -242,6 +257,44 @@ export function createGithubSourceControl(deps: AdapterDeps): SourceControlProvi
         stale: false, // core compares `commit` with the current head
         platformId: String(last.id),
       };
+    },
+
+    async reviewSignals(repo, number, headCommit) {
+      const base = `${API}/repos/${repoPath(repo)}`;
+      const commit = `${base}/commits/${encodeURIComponent(headCommit)}`;
+      return readSignals({
+        async checks() {
+          const runs = async (): Promise<Json[]> => {
+            const items: Json[] = [];
+            for (let page = 1; page <= PAGE_CAP; page += 1) {
+              const body = obj(await getJson(`${commit}/check-runs?per_page=100${page === 1 ? '' : `&page=${page}`}`));
+              const found = Array.isArray(body.check_runs) ? (body.check_runs as Json[]) : [];
+              items.push(...found);
+              if (found.length === 0 || items.length >= Number(body.total_count)) return items;
+            }
+            throw new AdapterError('truncated', GITHUB_ID);
+          };
+          const [combined, checkRuns] = await Promise.all([getJson(`${commit}/status?per_page=100`).then(obj), runs()]);
+          return worstCheck([
+            // With no statuses at all the combined state still says `pending`.
+            ...(Number(combined.total_count) > 0 ? [STATUS_CHECK[str(combined.state)] ?? ('failed' as const)] : []),
+            ...checkRuns.map((r) => (r.status !== 'completed' ? ('running' as const) : (RUN_CHECK[str(r.conclusion)] ?? ('failed' as const)))),
+          ]);
+        },
+        // REST has no resolved flag on a review comment (only GraphQL does, and reads here are GET only, VIII.3).
+        async threads() {
+          const comments = await getJson(`${base}/pulls/${number}/comments?per_page=1`);
+          if (!Array.isArray(comments)) throw new AdapterError('unavailable', GITHUB_ID);
+          return comments.length === 0 ? 'none' : 'unclear';
+        },
+        async changesRequested() {
+          const latest = new Map<string, string>();
+          for (const r of await getPages(`${base}/pulls/${number}/reviews?per_page=100`)) {
+            if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(str(r.state))) latest.set(str(obj(r.user).login).toLowerCase(), str(r.state));
+          }
+          return [...latest.values()].includes('CHANGES_REQUESTED');
+        },
+      });
     },
 
     async reviewCapability() {

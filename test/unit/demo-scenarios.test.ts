@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { COLOR_SCHEME, DEMO_GROUP, DEMO_USER_PREFIX, VIEWPORT, demoUsers, projects, scenarios, views, type DemoMergeRequest, type DemoView } from '../demo/scenarios.ts';
 
-const FEATURES = ['review-queue', 'overview-summary', 'review-focus', 'diff-risk', 'ask-question', 'spec-alignment', 'comments', 'review-decision'];
+const FEATURES = ['review-queue', 'quick-approvals', 'overview-summary', 'review-focus', 'diff-risk', 'ask-question', 'spec-alignment', 'comments', 'review-decision'];
 
 const storefront = () => {
   const p = projects.find((x) => x.path === 'storefront');
@@ -17,7 +17,7 @@ const mr = (iid: number, project = 'storefront'): DemoMergeRequest => {
   return found;
 };
 
-test('eight views, one per headline feature, with unique kebab-case png files and alt text', () => {
+test('nine views, one per headline feature, with unique kebab-case png files and alt text', () => {
   assert.deepEqual(views.map((v) => v.name), FEATURES);
   const files = views.map((v) => v.file);
   assert.equal(new Set(files).size, files.length);
@@ -31,7 +31,7 @@ test('eight views, one per headline feature, with unique kebab-case png files an
 
 test('every FR-006 scenario exists and names a merge request', () => {
   const ids: string[] = scenarios.map((s) => s.id);
-  for (const id of ['critical-risk', 'reduced-review', 'spec-linked', 'issue-linked', 'discussion', 'approved']) assert.ok(ids.includes(id), id);
+  for (const id of ['critical-risk', 'reduced-review', 'spec-linked', 'issue-linked', 'discussion', 'approved', 'quick-approval']) assert.ok(ids.includes(id), id);
   for (const s of scenarios) {
     const project = projects.find((p) => p.path === s.project);
     assert.ok(project?.mergeRequests.some((m) => m.sourceBranch === s.sourceBranch), `${s.id} has its merge request`);
@@ -131,3 +131,10 @@ function citations(view: DemoView): CodeCitation[] {
   walk(view.ai);
   return out;
 }
+
+test('!6 changes only a lockfile and passes its checks, so it is a quick approval', () => {
+  assert.deepEqual(Object.keys(mr(6).files), ['package-lock.json']);
+  assert.equal(mr(6).checks, 'success');
+  const queue = views.find((v) => v.name === 'review-queue');
+  assert.match(queue?.ready ?? '', /quick-approve/, 'Home is captured only once the lane has loaded');
+});

@@ -13,6 +13,8 @@ test('explains why, for which platform, and that access is read-only', async (t)
   const text = (await page.getByTestId('signin').textContent()) ?? '';
   assert.match(text, /read-only/i);
   assert.match((await form.textContent()) ?? '', /needs your .* sign-in/);
+  assert.match(text, /asked for write access/);
+  assert.doesNotMatch(text, /never changes anything/);
 });
 
 test('a session page that needs sign-in returns there after success', async (t) => {

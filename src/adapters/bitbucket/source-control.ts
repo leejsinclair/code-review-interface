@@ -3,7 +3,8 @@
 // through the read-only layer (VIII.3). A PR head is fetched from its source repository, which is the
 // fork for a fork PR, at the source branch (R10).
 
-import { approvedAcross } from '../approved-by-me.ts';
+import { decisionsAcross } from '../my-decisions.ts';
+import { readSignals, worstCheck } from '../signals.ts';
 import { AdapterError, type AdapterDeps, type AdapterDescriptor, type SignInCheck } from '../../contracts/shared.ts';
 import type {
   ChangedFileInfo,
@@ -11,6 +12,7 @@ import type {
   CommitInfo,
   CurrentUser,
   HeadLocation,
+  ListedDecision,
   PullRequestInfo,
   RepoRef,
   SourceControlProvider,
@@ -28,6 +30,7 @@ export const BITBUCKET_CLOUD_DESCRIPTOR: AdapterDescriptor = {
     { name: 'account', label: 'Atlassian account email', secret: false },
     { name: 'secret', label: 'API token', secret: true },
   ],
+  writeAccess: 'a token that also has the write:pullrequest:bitbucket scope',
 };
 
 type Json = Record<string, unknown>;
@@ -56,6 +59,8 @@ function repoPath(id: string): string {
 }
 
 const STATE: Record<string, PullRequestInfo['state']> = { OPEN: 'open', MERGED: 'merged', DECLINED: 'closed', SUPERSEDED: 'closed' };
+
+const BUILD: Record<string, 'passed' | 'running'> = { SUCCESSFUL: 'passed', INPROGRESS: 'running' };
 
 const STATUS: Record<string, ChangedFileStatus> = {
   added: 'added',
@@ -118,6 +123,9 @@ export function createBitbucketCloudSourceControl(deps: AdapterDeps): SourceCont
     headCommit,
     state: STATE[str(raw.state)] ?? 'closed',
     updatedAt: iso(raw.updated_on),
+    // No `labels`: Bitbucket Cloud has none on pull requests.
+    ...(typeof raw.draft === 'boolean' ? { draft: raw.draft } : {}),
+    fromFork: str(obj(obj(raw.source).repository).full_name).toLowerCase() !== str(obj(obj(raw.destination).repository).full_name).toLowerCase(),
   });
 
   /** One GET of the signed-in user (no cache): the one place this adapter reads `/user`. */
@@ -173,17 +181,20 @@ export function createBitbucketCloudSourceControl(deps: AdapterDeps): SourceCont
       return raw.map((pr) => toPullRequest(pr, str(obj(obj(pr.source).commit).hash).toLowerCase()));
     },
 
-    async approvedByMe(repo, numbers) {
+    async myDecisions(repo, numbers) {
       const mine = await whoAmI();
       if (mine.accountId === '' && mine.uuid === '') throw new AdapterError('unavailable', BITBUCKET_CLOUD_ID, `${BITBUCKET_CLOUD_ID}: /user returned neither an account_id nor a uuid`);
       const isMe = (user: Json): boolean => (mine.accountId !== '' && str(user.account_id) === mine.accountId) || (mine.uuid !== '' && str(user.uuid).toLowerCase() === mine.uuid);
-      const approvedOne = async (number: number): Promise<boolean> => {
+      const decidedOne = async (number: number): Promise<ListedDecision | null> => {
         const participants = obj(await getRawPr(repo, number)).participants;
         const list = Array.isArray(participants) ? (participants as Json[]) : [];
-        return list.some((p) => (p.approved === true || p.state === 'approved') && isMe(obj(p.user)));
+        const entry = list.find((p) => isMe(obj(p.user)));
+        // The platform does not say which commit a decision was made on.
+        if (entry?.state === 'changes_requested') return { kind: 'changes_requested' };
+        return entry?.approved === true || entry?.state === 'approved' ? { kind: 'approved' } : null;
       };
       // Partial failures are logged and the rest reported; every check failing is `unavailable` (FR-013).
-      return approvedAcross(BITBUCKET_CLOUD_ID, numbers, approvedOne);
+      return decisionsAcross(BITBUCKET_CLOUD_ID, numbers, decidedOne);
     },
 
     getPullRequest: readPullRequest,
@@ -278,6 +289,28 @@ export function createBitbucketCloudSourceControl(deps: AdapterDeps): SourceCont
       if (kind === null) return null;
       // The platform does not record which commit a decision was made on: it stands on the current head.
       return { kind, message: null, commit: await fullHead(raw), decidedAt: iso(entry.participated_on), stale: false, platformId: null };
+    },
+
+    async reviewSignals(repo, number, headCommit) {
+      const base = `${API}/repositories/${repoPath(repo.id)}`;
+      const raw = getRawPr(repo, number);
+      return readSignals({
+        async checks() {
+          const builds = await getPages(`${base}/commit/${encodeURIComponent(headCommit)}/statuses?pagelen=100`);
+          return worstCheck(builds.map((b) => BUILD[str(b.state)] ?? 'failed'));
+        },
+        async threads() {
+          if (Number((await raw).task_count ?? 0) > 0) return 'open';
+          const comments = await getPages(`${base}/pullrequests/${number}/comments?pagelen=100`);
+          const open = comments.some((c) => c.parent === undefined && c.deleted !== true && obj(c.inline).path !== undefined && (c.resolution === undefined || c.resolution === null));
+          return open ? 'open' : 'none';
+        },
+        async changesRequested() {
+          const { participants } = await raw;
+          if (!Array.isArray(participants)) throw new AdapterError('unavailable', BITBUCKET_CLOUD_ID);
+          return (participants as Json[]).some((p) => p.state === 'changes_requested');
+        },
+      });
     },
 
     async reviewCapability(repo, number): Promise<ReviewCapability> {

@@ -27,6 +27,28 @@ export type PullRequestInfo = {
   state: PrState;
   /** ISO 8601. */
   updatedAt: string;
+  /** Absent when the platform does not report it. */
+  draft?: boolean;
+  /** Label names. Absent when the platform reports none for pull requests; `[]` when this one has none. */
+  labels?: string[];
+  /** True when the source branch lives in another repository; its name then says nothing about this one's branches. */
+  fromFork?: boolean;
+};
+
+/** The reviewer's own current decision, as read for a list. `commit` only when the platform records it. */
+export type ListedDecision = { kind: ReviewDecision['kind']; commit?: string };
+
+/**
+ * What the platform says about a pull request beyond its files (specs/010-quick-approvals). Facts, never a verdict.
+ * Each is null when it could not be read.
+ */
+export type ReviewSignals = {
+  /** Every check on the head commit together; `none` when none ran. */
+  checks: 'passed' | 'failed' | 'running' | 'none' | null;
+  /** `unclear`: there are review comments and the platform does not say whether they are resolved. */
+  threads: 'none' | 'open' | 'unclear' | null;
+  /** Any reviewer's current decision asks for changes. */
+  changesRequested: boolean | null;
 };
 
 /** Who the signed-in reviewer is on the platform (feature 004, FR-020). Audit data only (constitution VII.2). */
@@ -75,13 +97,13 @@ export interface SourceControlProvider {
   /** FR-001. */
   listOpenPullRequests(repo: RepoRef): Promise<PullRequestInfo[]>;
   /**
-   * Which of these open PRs the signed-in reviewer has already approved (an approval later withdrawn,
-   * dismissed or overridden by a change request does not count). Read-only.
+   * The signed-in reviewer's current decision on each of these open PRs; one with no decision, or whose
+   * decision was withdrawn or dismissed, is left out. Read-only.
    * A check that fails for some pull requests is logged, and the pull requests whose check succeeded are
    * still reported (partial result). When the check fails for every pull request it rejects with an
    * AdapterError of code `unavailable`, so the caller can report the check as unavailable (FR-013).
    */
-  approvedByMe(repo: RepoRef, numbers: readonly number[]): Promise<Set<number>>;
+  myDecisions(repo: RepoRef, numbers: readonly number[]): Promise<Map<number, ListedDecision>>;
   /** FR-002, FR-052. A deleted PR rejects with AdapterError code `not_found`. */
   getPullRequest(repo: RepoRef, number: number): Promise<PullRequestInfo>;
   listCommits(repo: RepoRef, number: number): Promise<CommitInfo[]>;
@@ -94,6 +116,8 @@ export interface SourceControlProvider {
   listComments(repo: RepoRef, number: number): Promise<Comment[]>;
   /** Feature 005: the signed-in reviewer's own current decision on the PR, or null. Not readiness. Read-only. */
   myDecision(repo: RepoRef, number: number): Promise<ReviewDecision | null>;
+  /** Feature 010: checks on `headCommit`, open threads and change requests. Read-only; a part that fails is null, never a rejection. */
+  reviewSignals(repo: RepoRef, number: number, headCommit: string): Promise<ReviewSignals>;
   /** Feature 005: per-action eligibility with a reason, computed server-side. Read-only. */
   reviewCapability(repo: RepoRef, number: number): Promise<ReviewCapability>;
 }
