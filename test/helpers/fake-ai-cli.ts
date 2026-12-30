@@ -19,6 +19,7 @@ import { createFakeKeyring } from './fake-keyring.ts';
 import { createGitSandbox, type FileChanges, type GitSandbox } from './git-sandbox.ts';
 import { loadFixtures, recordedFetch, type FixtureEntry, type RecordedFetch } from './recorded-fetch.ts';
 import { startTestServer, type TestClient } from './server.ts';
+import { onTeardown } from './teardown.ts';
 
 const run = promisify(execFile);
 
@@ -109,7 +110,7 @@ async function pathWithoutCli(path: string): Promise<string[]> {
 /** Restores PATH when the test ends. */
 function keepPath(t: AfterHook): void {
   const previous = process.env['PATH'];
-  t.after(() => {
+  onTeardown(t, () => {
     process.env['PATH'] = previous;
   });
 }
@@ -121,7 +122,7 @@ function keepPath(t: AfterHook): void {
 export async function useFakeAiCli(t: AfterHook, config: FakeConfig = {}): Promise<FakeAiCli> {
   if (process.platform === 'win32') throw new Error('the fake AI CLI launcher is POSIX only');
   const binDir = await mkdtemp(join(tmpdir(), 'prwb-fake-cli-'));
-  t.after(() => rm(binDir, { recursive: true, force: true }));
+  onTeardown(t, () => rm(binDir, { recursive: true, force: true }));
   const launcher = join(binDir, CLI_NAME);
   await writeFile(launcher, `#!${process.execPath}\nawait import(${JSON.stringify(pathToFileURL(FAKE_SCRIPT).href)});\n`);
   await chmod(launcher, 0o755);
@@ -169,7 +170,7 @@ export async function useNoAiCli(t: AfterHook): Promise<void> {
   // An empty directory first keeps PATH non-empty even if every entry was dropped.
   const empty = await mkdtemp(join(tmpdir(), 'prwb-no-cli-'));
   await mkdir(empty, { recursive: true });
-  t.after(() => rm(empty, { recursive: true, force: true }));
+  onTeardown(t, () => rm(empty, { recursive: true, force: true }));
   process.env['PATH'] = [empty, ...dirs].join(delimiter);
 }
 
@@ -202,6 +203,8 @@ export function defaultPrFiles(): FileChanges {
 }
 
 export type WorkbenchOptions = {
+  /** Folder the UI is served from; default the built `dist/ui`. Not used in composed mode. */
+  uiDir?: string;
   /**
    * `missing`: the base folder holds the repository's clone, but its head cannot be fetched, so the
    * session's repository row is missing with a reason and its diff comes from the platform.
@@ -359,7 +362,7 @@ export async function startWorkbench(t: AfterHook, options: WorkbenchOptions = {
   if (live === undefined && options.clone !== 'missing' && options.clone !== 'none') {
     const s = await createGitSandbox();
     sandbox = s;
-    t.after(() => s.cleanup());
+    onTeardown(t, () => s.cleanup());
     clonePath = s.clone;
     baseFolder = s.root;
     await s.openPr({ number: 1, branch: 'feature/ABC-12-reset', files: options.prFiles ?? defaultPrFiles() });
@@ -446,14 +449,17 @@ export async function startWorkbench(t: AfterHook, options: WorkbenchOptions = {
     };
   };
 
+  // Every boot's lanes, so teardown can stop their work before the store closes and the folders go.
+  const booted: Array<ReturnType<typeof createLanes>> = [];
   let db = openDatabase(paths.db);
-  t.after(() => db.close());
+  onTeardown(t, () => db.close());
 
   const boot = async () => {
     const store = createReviewStore(db);
     recoverInterruptedWork({ store });
     const events = createEventHub({ heartbeatMs: 0 });
     const lanes = createLanes();
+    booted.push(lanes);
     const provider = createAiProvider('claude-code-cli', { providerHome: paths.providerHome });
     const core = { store, lanes, provider, events, git, workspacePath: manager.workspacePath, environmentFor };
     const interrogation = createInterrogation(core);
@@ -523,7 +529,7 @@ export async function startWorkbench(t: AfterHook, options: WorkbenchOptions = {
     const reviewActionsRoutes = createReviewActionsRoutes({ actionsFor: createReviewActionsLookup({ appDataDir: appData.dir, store, credentials, network, pullCache }) });
     // As src/main.ts does: discovery starts at boot from the saved config.
     workspace.configure((await loadConfig(appData.dir, platforms))?.workspace ?? null);
-    const client = await startTestServer({ routes: [contextRoutes, routes, riskRoutes, specContextRoutes, reviewActionsRoutes], serverOptions: { events } });
+    const client = await startTestServer({ routes: [contextRoutes, routes, riskRoutes, specContextRoutes, reviewActionsRoutes], serverOptions: { events, ...(options.uiDir === undefined ? {} : { uiDir: options.uiDir }) } });
     return { store, client };
   };
 
@@ -541,10 +547,16 @@ export async function startWorkbench(t: AfterHook, options: WorkbenchOptions = {
   }
 
   let current = await (options.composed ? composedBoot() : boot());
-  t.after(async () => {
+  onTeardown(t, async () => {
     // Let any held run finish so no child process outlives the test (its bin directory may already be gone).
     await fake?.release().catch(() => undefined);
     await current.client.close();
+    // As src/main.ts does on shutdown: stop the lanes and wait for the running jobs.
+    const sessionIds = booted.length === 0 ? [] : bench.store.listSessions().map((s) => s.id);
+    for (const lanes of booted) {
+      for (const id of sessionIds) lanes.close(id, 'restart');
+      await Promise.all(sessionIds.map((id) => lanes.settledRunning(id)));
+    }
   });
 
   const bench: Workbench = {
@@ -588,7 +600,7 @@ export async function startWorkbench(t: AfterHook, options: WorkbenchOptions = {
       return { events, close: () => res.destroy() };
     },
   };
-  t.after(() => workspace.cancel());
+  onTeardown(t, () => workspace.cancel());
   if (options.awaitDiscovery !== false) await bench.discovered();
   return bench;
 }

@@ -11,7 +11,10 @@ export interface ReviewContextValue {
   session?: SessionDetail;
   /** Subscribe to the session's events; returns the unsubscribe function. */
   subscribe(handlers: SessionEventHandlers & Pick<SessionStreamOptions, 'onQuestions' | 'onSummaries'>): () => void;
+  /** Announces the outcome of the reviewer's own action, at once. */
   announce(text: string): void;
+  /** Announces news that arrived by itself, without cutting off the last announcement. */
+  announceBackground(text: string): void;
   openAsk(scope: Scope, openerId?: string): void;
 }
 
@@ -21,16 +24,14 @@ const currentSessionId = (): string | undefined => {
 };
 
 let announcer: ReturnType<typeof createAnnouncer> | undefined;
-const defaultAnnounce = (text: string): void => {
-  announcer ??= createAnnouncer(
+const regionAnnouncer = (): ReturnType<typeof createAnnouncer> =>
+  (announcer ??= createAnnouncer(
     (t) => {
       const region = document.getElementById('live-region');
       if (region !== null) region.textContent = t;
     },
     { intervalMs: 2000 },
-  );
-  announcer.now(text);
-};
+  ));
 
 export const ReviewContext = createContext<ReviewContextValue>({
   subscribe(handlers) {
@@ -39,7 +40,8 @@ export const ReviewContext = createContext<ReviewContextValue>({
     const stream = subscribeSession(id, handlers);
     return () => stream.close();
   },
-  announce: defaultAnnounce,
+  announce: (text) => regionAnnouncer().now(text),
+  announceBackground: (text) => regionAnnouncer().background(text),
   openAsk(scope) {
     const id = currentSessionId();
     if (id !== undefined) location.hash = askHref(id, scope);

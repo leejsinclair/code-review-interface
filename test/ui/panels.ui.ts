@@ -2,6 +2,7 @@
 // when the diff cannot show them), and Ask about the PR opens the Questions page.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { expect } from 'playwright/test';
 import { checkA11y, useBrowser } from '../helpers/browser.ts';
 import { defaultPrFiles, waitFor } from '../helpers/fake-ai-cli.ts';
 
@@ -43,8 +44,9 @@ test('ask-about-pr opens the Questions page for the whole PR, from Overview and 
     const page = await b.openPage(hash, { width: 1440 });
     await page.getByTestId('ask-about-pr').click();
     await page.waitForURL(/\/ask/);
-    assert.match((await page.getByTestId('scope-indicator').textContent()) ?? '', /whole PR/);
-    assert.equal(await page.locator('[data-panel]').count(), 0, 'there is no side panel');
+    // The address changes before the page does, and the Files view has a scope indicator too.
+    await expect(page.getByTestId('scope-indicator')).toHaveText(/whole PR/);
+    await expect(page.locator('[data-panel]'), 'there is no side panel').toHaveCount(0);
     await page.context().close();
   }
 });

@@ -12,6 +12,7 @@ import { AdapterError } from '../../src/contracts/shared.ts';
 import type { PullRequestInfo, SourceControlProvider } from '../../src/contracts/source-control.ts';
 import { useTempAppData } from '../helpers/app-data.ts';
 import { createGitSandbox, type GitSandbox } from '../helpers/git-sandbox.ts';
+import { onTeardown } from '../helpers/teardown.ts';
 
 // ---------------------------------------------------------------- harness
 //
@@ -161,7 +162,7 @@ async function harness(t: { after(fn: () => unknown): void }, options: HarnessOp
   const appData = await useTempAppData(t);
   const paths = await ensureAppData({ dir: appData.dir });
   const sandbox = await createGitSandbox();
-  t.after(() => sandbox.cleanup());
+  onTeardown(t, () => sandbox.cleanup());
   // A FETCH_HEAD the reviewer already had, so a test can see it is left alone.
   await sandbox.git(sandbox.clone, 'fetch', '-q', 'origin');
   await sandbox.git(sandbox.clone, 'remote', 'set-url', 'origin', 'https://code.example.test/Acme/Widgets');
@@ -169,7 +170,7 @@ async function harness(t: { after(fn: () => unknown): void }, options: HarnessOp
   await sandbox.git(sandbox.clone, 'config', `url.${sandbox.fork}.insteadOf`, FORK_REMOTE);
 
   const db = openDatabase(paths.db);
-  t.after(() => db.close());
+  onTeardown(t, () => db.close());
   const store = createReviewStore(db);
   const git = createGit({ hooksPath: paths.emptyHooks });
   const makeManager = () => createRepositoryManager({ git, workspacesDir: paths.workspaces });

@@ -41,3 +41,25 @@ test('done says Answer complete and drops pending text', (t) => {
   t.mock.timers.tick(5000);
   assert.deepEqual(out, ['One', 'Answer complete']);
 });
+
+test('background news waits for the last announcement to have its interval, and none of it is lost', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { out, a } = setup();
+  a.now('Approved');
+  a.background('AI assessment complete.');
+  a.background('Specification documents are stale.');
+  assert.deepEqual(out, ['Approved']);
+  t.mock.timers.tick(2000);
+  assert.deepEqual(out, ['Approved', 'AI assessment complete. Specification documents are stale.']);
+});
+
+test('background news with nothing before it is written at once, and an action still goes first', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { out, a } = setup();
+  a.background('One.');
+  a.background('Two.');
+  a.now('Comment posted');
+  assert.deepEqual(out, ['One.', 'Comment posted']);
+  t.mock.timers.tick(2000);
+  assert.deepEqual(out, ['One.', 'Comment posted', 'Two.']);
+});

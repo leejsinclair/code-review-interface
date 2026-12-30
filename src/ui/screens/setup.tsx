@@ -107,6 +107,8 @@ const GLYPH = { ok: '✓', failed: '✕', 'not-checked': '?' } as const;
 export function SetupScreen() {
   const [platforms, setPlatforms] = useState<Platforms | null>(null);
   const [form, setForm] = useState<Form>(EMPTY);
+  // The form is disabled until the saved configuration is in it, so a late answer never replaces typed text.
+  const [loaded, setLoaded] = useState(false);
   const [errors, setErrors] = useState<{ path: string | undefined; message: string }[]>([]);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -138,7 +140,8 @@ export function SetupScreen() {
           maxPromptChars: String(config.limits.maxPromptChars),
         });
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => setLoaded(true));
   }, []);
 
   // The discovery result and the checklist, once a configuration exists; polled while a scan runs.
@@ -183,6 +186,7 @@ export function SetupScreen() {
     return {
       'data-testid': testid,
       value: form[key],
+      disabled: !loaded,
       onInput: (event: Event) => setForm({ ...form, [key]: (event.currentTarget as HTMLInputElement).value }),
       ...(err === undefined ? {} : { 'aria-invalid': 'true' as const, 'aria-describedby': `${testid}-error` }),
     };
@@ -319,7 +323,7 @@ export function SetupScreen() {
             </label>
           </div>
         </details>
-        <button class="button" type="submit" aria-disabled={saving ? 'true' : undefined}>
+        <button class="button" type="submit" disabled={!loaded} aria-disabled={saving ? 'true' : undefined}>
           Save
         </button>
       </form>

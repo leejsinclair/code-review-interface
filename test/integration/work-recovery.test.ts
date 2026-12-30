@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { useTempAppData } from '../helpers/app-data.ts';
+import { onTeardown } from '../helpers/teardown.ts';
 
 const HEAD = 'a3f9c2e17b4d58e6f0a1c3b5d7e9f2a4c6b8d0e1';
 const AT = '2026-11-07T00:00:00.000Z';
@@ -53,7 +54,7 @@ test('VO-066 recovery appends cancelled with restart: chunks become one Inferenc
 
   // The workbench restarts on the same store.
   db = openDatabase(file);
-  t.after(() => db.close());
+  onTeardown(t, () => db.close());
   store = createReviewStore(db);
   const recovered = recoverInterruptedWork({ store });
   assert.deepEqual([...recovered.questions].sort(), [ids.streaming, ids.queued].sort());

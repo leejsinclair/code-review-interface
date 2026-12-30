@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { useTempAppData } from '../helpers/app-data.ts';
 import { createSpecSandbox, specFolder, type SpecSandbox } from '../helpers/spec-sandbox.ts';
+import { onTeardown } from '../helpers/teardown.ts';
 
 const SESSION = '11111111-1111-4111-8111-111111111111';
 const SNAPSHOT = '22222222-2222-4222-8222-222222222222';
@@ -33,7 +34,7 @@ async function harness(t: { after(fn: () => unknown): void }) {
   const appData = await useTempAppData(t);
   const paths = await ensureAppData({ dir: appData.dir });
   const sandbox = await createSpecSandbox();
-  t.after(() => sandbox.cleanup());
+  onTeardown(t, () => sandbox.cleanup());
   const git = createGit({ hooksPath: paths.emptyHooks });
   const manager = createRepositoryManager({ git, workspacesDir: paths.workspaces });
   return { sandbox, manager };

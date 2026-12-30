@@ -14,6 +14,7 @@ import { createFakeKeyring, type FakeKeyring } from '../helpers/fake-keyring.ts'
 import { createGitSandbox, makeUnfetchableClone, type GitSandbox } from '../helpers/git-sandbox.ts';
 import { loadFixtures, recordedFetch, type FixtureEntry, type RecordedFetch } from '../helpers/recorded-fetch.ts';
 import { startTestServer, type TestClient } from '../helpers/server.ts';
+import { onTeardown } from '../helpers/teardown.ts';
 
 // ---------------------------------------------------------------- harness
 //
@@ -116,7 +117,7 @@ async function e2e(t: { after(fn: () => unknown): void }, options: E2EOptions = 
   if (clone !== 'missing' && clone !== 'none') {
     const s = await createGitSandbox();
     sandbox = s;
-    t.after(() => s.cleanup());
+    onTeardown(t, () => s.cleanup());
     clonePath = s.clone;
     baseFolder = s.root;
     const opened = [
@@ -165,11 +166,11 @@ async function e2e(t: { after(fn: () => unknown): void }, options: E2EOptions = 
     },
   });
   workspace.configure(options.configured === false ? null : configBody.workspace);
-  t.after(() => workspace.cancel());
+  onTeardown(t, () => workspace.cancel());
   await workspace.settled();
 
   const db = openDatabase(paths.db);
-  t.after(() => db.close());
+  onTeardown(t, () => db.close());
   const store = createReviewStore(db);
   const events = createEventHub({ heartbeatMs: 0 });
   const snapshotsAnnounced: string[] = [];
@@ -185,7 +186,7 @@ async function e2e(t: { after(fn: () => unknown): void }, options: E2EOptions = 
     onSnapshot: (_sessionId: string, snapshotId: string) => snapshotsAnnounced.push(snapshotId),
   });
   const client: TestClient = await startTestServer({ routes: [routes], serverOptions: { events } });
-  t.after(() => client.close());
+  onTeardown(t, () => client.close());
 
   const platformRequests = (host: string) => recorded.requests.filter((r) => r.host === host);
   return { appData, paths, sandbox, clonePath, workspace, live, recorded, keyring, credentials, store, client, snapshotsAnnounced, configBody, platformRequests };

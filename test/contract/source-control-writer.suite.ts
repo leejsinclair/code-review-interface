@@ -80,6 +80,11 @@ export type WriterExpectations = {
   /** A single-line and a multi-line anchor inside the diff of `pr` (side head). `commit` equals `head`. */
   lineAnchor: Anchor;
   rangeAnchor: Anchor;
+  /**
+   * True where the platform has no commit field on a line comment (Bitbucket pins it to the diff as it stands).
+   * The adapter then guards the commit by reading the head before it writes, instead of sending it.
+   */
+  lineCommentHasNoCommit?: true;
   /** Result the fixture returns for each comment write. `createdAt` is ISO 8601 UTC. */
   comment: { commentId: string; threadId?: string; createdAt: string };
   lineComment: { commentId: string; threadId?: string; createdAt: string };
@@ -183,7 +188,12 @@ export function runWriterContract(target: WriterTarget): void {
     assert.equal(rest.length, 0);
     assert.ok(w!.body.includes(e.bodies.line));
     assert.ok(w!.body.includes(e.lineAnchor.path), 'the path is sent');
-    assert.ok(w!.body.includes(e.lineAnchor.commit), 'the commit is sent');
+    if (e.lineCommentHasNoCommit) {
+      const headRead = h.requests.findIndex((r) => r.method === 'GET' && r.path === e.headReadPath);
+      assert.ok(headRead !== -1 && headRead < h.requests.indexOf(w!), 'the head is checked against the commit before the write');
+    } else {
+      assert.ok(w!.body.includes(e.lineAnchor.commit), 'the commit is sent');
+    }
     checkTransport(target, h);
   });
 

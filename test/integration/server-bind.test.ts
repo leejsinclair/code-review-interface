@@ -17,6 +17,7 @@ import { connect } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { createTempAppData, type TempAppData } from '../helpers/app-data.ts';
 import { startTestServer } from '../helpers/server.ts';
+import { onTeardown } from '../helpers/teardown.ts';
 
 // The server logs to the app-data directory; keep that out of the user's real one.
 let appData: TempAppData | undefined;
@@ -61,9 +62,9 @@ function otherLocalAddresses(): string[] {
 
 test('VO-042 the server listens on 127.0.0.1 on a port chosen at launch', async (t) => {
   const first = await startTestServer({ authenticate: false });
-  t.after(() => first.close());
+  onTeardown(t, () => first.close());
   const second = await startTestServer({ authenticate: false });
-  t.after(() => second.close());
+  onTeardown(t, () => second.close());
 
   for (const client of [first, second]) {
     assert.ok(Number.isInteger(client.port), `port ${client.port} is not an integer`);
@@ -77,7 +78,7 @@ test('VO-042 the server listens on 127.0.0.1 on a port chosen at launch', async 
 
 test('VO-042 the server is not reachable on any other local address', async (t) => {
   const client = await startTestServer({ authenticate: false });
-  t.after(() => client.close());
+  onTeardown(t, () => client.close());
 
   assert.equal(await probe('127.0.0.1', client.port), 'connected', 'control: not listening on 127.0.0.1');
 

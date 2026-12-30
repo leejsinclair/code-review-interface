@@ -28,6 +28,9 @@ import {
 
 export const HOST = '127.0.0.1';
 
+/** How long `close` waits for requests still being handled, and their log lines, to end. */
+const CLOSE_GRACE_MS = 2_000;
+
 /** The bundled UI, `<package root>/dist/ui/`. */
 export const DEFAULT_UI_DIR = fileURLToPath(new URL('../../dist/ui/', import.meta.url));
 
@@ -136,6 +139,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     };
   };
 
+  // Requests whose handler or log line has not finished; `close` waits for them, so nothing writes afterwards.
+  const inFlight = new Set<Promise<void>>();
   const server = createServer((req, res) => {
     const started = performance.now();
     const requestId = randomUUID();
@@ -145,7 +150,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       sendInternalError(res);
       return `${req.method ?? ''} (failed)`;
     });
-    void Promise.all([op, closed]).then(([name]) => {
+    const finished: Promise<void> = Promise.all([op, closed]).then(([name]) => {
       const errorCode = errorCodeOf(res);
       return logger.log({
         op: `http ${name}`,
@@ -155,7 +160,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ...idsOf(req),
         ...(errorCode === undefined ? {} : { errorCode }),
       });
-    });
+    }).finally(() => inFlight.delete(finished));
+    inFlight.add(finished);
   });
   server.on('clientError', (_error: Error, socket: Socket) => {
     if (socket.writable) socket.end(BAD_REQUEST);
@@ -177,11 +183,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     port,
     origin: `http://${HOST}:${port}`,
     close() {
-      closing ??= new Promise<void>((resolve) => {
+      closing ??= (async () => {
         options.events?.close();
-        server.close(() => resolve());
-        server.closeAllConnections();
-      });
+        await new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          server.closeAllConnections();
+        });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const grace = new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, CLOSE_GRACE_MS);
+        });
+        await Promise.race([Promise.allSettled(inFlight), grace]);
+        clearTimeout(timer);
+      })();
       return closing;
     },
   };

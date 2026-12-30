@@ -250,6 +250,7 @@ runWriterContract(
     }),
     expected: {
       comment: { commentId: '3001', createdAt: '2026-03-02T10:00:00.000Z' },
+      lineCommentHasNoCommit: true,
       lineComment: { commentId: '3002', threadId: '3002', createdAt: '2026-03-02T10:00:00.000Z' },
       reply: { threadId: '3002', commentId: '3004', createdAt: '2026-03-02T10:00:00.000Z' },
       edit: { commentId: '3002', createdAt: '2026-03-02T10:00:00.000Z' },

@@ -51,7 +51,7 @@ export function useRisk(sessionId: string, snapshotId: string | undefined, optio
         const before = previous.current;
         if (before !== null && before.snapshotId === next.snapshotId) {
           const text = [classChangeAnnouncement(before, next), options.announceAi === true ? aiAnnouncement(before, next) : ''].filter((t) => t !== '').join(' ');
-          if (text !== '') ctx.announce(text);
+          if (text !== '') ctx.announceBackground(text);
         }
         previous.current = next;
         setReport(next);

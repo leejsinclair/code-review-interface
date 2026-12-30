@@ -3,6 +3,7 @@
 // with its commit and time and never as readiness. Written first (constitution XI).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { expect } from 'playwright/test';
 import { assertNoPageScroll, checkA11y, useBrowser } from '../helpers/browser.ts';
 import { fakeGithubReviews } from '../helpers/fake-github-reviews.ts';
 
@@ -90,6 +91,8 @@ test('the author cannot review their own pull request, and the reason is shown',
 test('approve, request changes, general comment and withdraw complete by keyboard only, announced', async (t) => {
   const { b, platform, url } = await setup(t);
   const page = await b.openPage(url);
+  // Disabled until the decision has loaded, and a disabled button cannot take focus.
+  await expect(page.getByTestId('decision-approve')).toBeEnabled();
   await page.getByTestId('decision-approve').focus();
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => /Approved/.test(document.querySelector('[data-testid="live-region"]')?.textContent ?? ''));

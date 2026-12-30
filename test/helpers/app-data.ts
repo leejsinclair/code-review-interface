@@ -13,6 +13,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { onTeardown } from './teardown.ts';
 
 export const APP_DIR_NAME = 'pr-review-workbench';
 
@@ -79,6 +80,6 @@ export async function createTempAppData(): Promise<TempAppData> {
  */
 export async function useTempAppData(t: AfterHook): Promise<TempAppData> {
   const appData = await createTempAppData();
-  t.after(() => appData.cleanup());
+  onTeardown(t, () => appData.cleanup());
   return appData;
 }

@@ -127,9 +127,10 @@ export function ReviewShell(props: { sessionId: string; children?: ComponentChil
         return () => void listeners.current.delete(handlers);
       },
       announce: outer.announce,
+      announceBackground: outer.announceBackground,
       openAsk: outer.openAsk,
     }),
-    [detail, outer.announce, outer.openAsk],
+    [detail, outer.announce, outer.announceBackground, outer.openAsk],
   );
 
   if (gone) {

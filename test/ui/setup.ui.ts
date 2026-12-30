@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkA11y, useBrowser } from '../helpers/browser.ts';
+import { onTeardown } from '../helpers/teardown.ts';
 
 type Descriptor = { id: string; displayName: string; needsBaseUrl?: boolean; settingsFields?: string[] };
 type Platforms = { sourceControl: string[]; issueTrackers: string[]; descriptors: Descriptor[] };
@@ -67,7 +68,7 @@ test('a refusal shows at its field and in the summary; a save shows discovery an
 test('a base folder with no repositories gives a complete result that says so', async (t) => {
   const b = await useBrowser(t);
   const emptyFolder = mkdtempSync(join(tmpdir(), 'prwb-empty-'));
-  t.after(() => rmSync(emptyFolder, { recursive: true, force: true }));
+  onTeardown(t, () => rmSync(emptyFolder, { recursive: true, force: true }));
   const page = await b.openPage('#/setup');
   await page.getByTestId('setup-base-folder').waitFor();
   await page.getByTestId('setup-base-folder').fill(emptyFolder);

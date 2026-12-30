@@ -49,6 +49,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempAppData } from '../helpers/app-data.ts';
 import { createGitSandbox } from '../helpers/git-sandbox.ts';
+import { onTeardown } from '../helpers/teardown.ts';
 
 type GitModule = typeof import('../../src/repo/git.ts');
 
@@ -250,7 +251,7 @@ test('VO-067 every git call carries the hardened -c options, an argument array, 
   };
   const previous = Object.fromEntries(Object.keys(planted).map((key) => [key, process.env[key]]));
   Object.assign(process.env, planted);
-  t.after(() => {
+  onTeardown(t, () => {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -345,7 +346,7 @@ test('VO-067 the default runner runs real git with an argument array', async (t)
   const hooksPath = join(appData.dir, 'empty-hooks');
   await mkdir(hooksPath, { recursive: true });
   const sandbox = await createGitSandbox();
-  t.after(() => sandbox.cleanup());
+  onTeardown(t, () => sandbox.cleanup());
 
   const [name] = findEntry(await entries(), 'remote');
   const git = createGit({ hooksPath });

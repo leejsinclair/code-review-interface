@@ -13,6 +13,7 @@ import { useTempAppData } from '../helpers/app-data.ts';
 import { useFakeAiCli } from '../helpers/fake-ai-cli.ts';
 import { createFakeKeyring } from '../helpers/fake-keyring.ts';
 import { createGitSandbox } from '../helpers/git-sandbox.ts';
+import { onTeardown } from '../helpers/teardown.ts';
 
 const TOKEN = 'ghp_fakeKeyringToken0123456789abcdef';
 const PR_TEXT = 'PR-TEXT-7f3a reset tokens are reusable';
@@ -42,7 +43,7 @@ test('VO-074 the CLI runs restricted with read and search tools, one added direc
   const credentials = createCredentials({ keyring: createFakeKeyring(), registerSecret });
   await credentials.save('github', { secret: TOKEN, scheme: 'bearer' });
   const savedEnv = { GITHUB_TOKEN: process.env['GITHUB_TOKEN'], GH_TOKEN: process.env['GH_TOKEN'], PRWB_PLATFORM_SECRET: process.env['PRWB_PLATFORM_SECRET'] };
-  t.after(() => {
+  onTeardown(t, () => {
     for (const [k, v] of Object.entries(savedEnv)) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
@@ -54,7 +55,7 @@ test('VO-074 the CLI runs restricted with read and search tools, one added direc
   process.env['PRWB_PLATFORM_SECRET'] = TOKEN;
 
   const sandbox = await createGitSandbox();
-  t.after(() => sandbox.cleanup());
+  onTeardown(t, () => sandbox.cleanup());
   const git = createGit({ hooksPath: paths.emptyHooks });
   const manager = createRepositoryManager({ git, workspacesDir: paths.workspaces });
   const head = await sandbox.git(sandbox.clone, 'rev-parse', 'HEAD');

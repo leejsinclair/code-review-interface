@@ -2,6 +2,7 @@
 // selectable entirely by keyboard.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { expect } from 'playwright/test';
 import { assertNoPageScroll, checkA11y, useBrowser } from '../helpers/browser.ts';
 import { defaultPrFiles } from '../helpers/fake-ai-cli.ts';
 
@@ -198,15 +199,16 @@ test('Next and Previous follow the chosen order and review scope, work from the 
   await page.setViewportSize({ width: 400, height: 900 });
   await page.evaluate((h) => { location.hash = h; }, diffHash(sessionId, 'src/auth/login.js'));
   await page.getByTestId('file-risk').waitFor();
-  assert.equal(await page.getByTestId('prev-file').count(), 0, 'Critical comes first, so nothing before it');
-  assert.match((await page.getByTestId('no-prev-file').textContent()) ?? '', /No previous file/);
+  await expect(page.getByTestId('no-prev-file')).toHaveText(/No previous file/);
+  await expect(page.getByTestId('prev-file'), 'Critical comes first, so nothing before it').toHaveCount(0);
   const next = page.getByTestId('next-file');
   await next.focus();
   await page.keyboard.press('Enter');
   await page.waitForURL(/path=Dockerfile/);
   await page.getByTestId('file-risk').waitFor();
-  assert.equal(await page.getByTestId('next-file').count(), 0, 'the review scope leaves Dockerfile last');
-  assert.match((await page.getByTestId('no-next-file').textContent()) ?? '', /No further file/);
+  // The address changes before the page does, so wait for the new file's own navigation.
+  await expect(page.getByTestId('no-next-file')).toHaveText(/No further file/);
+  await expect(page.getByTestId('next-file'), 'the review scope leaves Dockerfile last').toHaveCount(0);
   await page.getByTestId('prev-file').focus();
   await page.keyboard.press('Enter');
   await page.waitForURL(/path=src%2Fauth%2Flogin\.js/);

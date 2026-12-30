@@ -2,6 +2,7 @@
 // list; per-file explanations are disclosed on request.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { expect } from 'playwright/test';
 import { checkA11y, useBrowser } from '../helpers/browser.ts';
 
 const SUMMARY = {
@@ -251,7 +252,7 @@ test('Review focus shows the AI assessment in progress, then the result with pro
   const row = page.getByTestId('risk-row-src/util/pricing-notes.js');
   assert.match((await row.textContent()) ?? '', /AI/);
   assert.match((await row.textContent()) ?? '', /It changes how the value is chosen\./);
-  assert.match((await page.getByTestId('live-region').textContent()) ?? '', /src\/util\/pricing-notes\.js is now Elevated|AI assessment/);
+  await expect(page.getByTestId('live-region')).toHaveText(/src\/util\/pricing-notes\.js is now Elevated|AI assessment/);
   assert.match((await page.getByTestId('risk-list-mechanical').textContent()) ?? '', /Not assessed by AI: lockfile/);
 });
 

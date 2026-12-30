@@ -23,6 +23,7 @@ import { createSourceControl, createSourceControlWriter, adapterDeps, writerDeps
 import { createReviewActions } from '../../src/core/review-actions.ts';
 import { createReviewActionsRoutes } from '../../src/server/routes/review-actions.ts';
 import type { PlatformId } from '../../src/contracts/shared.ts';
+import { onTeardown } from '../helpers/teardown.ts';
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -274,7 +275,7 @@ async function platformBench(t: { after(fn: () => unknown): void }, p: Platform,
   const store = { insertWriteRecord: (row: unknown) => void rows.push(row), listWriteRecords: () => rows };
   const actions = createReviewActions({ sc, writer, store, repo: settings.repository, pr: 1, sessionId: 'session-1' });
   const client = await startTestServer({ routes: [createReviewActionsRoutes({ actionsFor: async () => actions })] });
-  t.after(() => client.close());
+  onTeardown(t, () => client.close());
   const url = '/api/sessions/session-1/review-actions';
   const post = (action: Json) => client.post(url, { action, expectedHead: HEAD, requestId: randomUUID() });
   const writes = (): string[] => recorded.requests.filter((r) => r.method !== 'GET').map((r) => `${r.method} ${r.url}`);

@@ -3,7 +3,7 @@
 // double click posts once. On any refusal the text stays in the box and the reason is announced. Cancel closes
 // the box and posts nothing. Used for line and range comments, replies, edits and the general comment.
 
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ReviewAction, ReviewActionResult } from '../../contracts/http.ts';
 import { postReviewAction } from '../api.ts';
 import { REVIEW_LABELS } from '../labels.ts';
@@ -27,8 +27,9 @@ export function CommentBox(props: {
   const [failure, setFailure] = useState<ActionFailure | null>(null);
   const running = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
-  // Opening the box puts the cursor in it, so a keyboard reviewer can type at once.
-  useEffect(() => input.current?.focus(), []);
+  // Opening the box puts the cursor in it, so a keyboard reviewer can type at once. A layout
+  // effect, so no keystroke lands between the box showing and the cursor moving.
+  useLayoutEffect(() => input.current?.focus(), []);
 
   const submit = async (): Promise<void> => {
     if (running.current || text.trim() === '') return;

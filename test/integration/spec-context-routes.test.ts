@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { startWorkbench, waitFor, type Workbench } from '../helpers/fake-ai-cli.ts';
+import { onTeardown } from '../helpers/teardown.ts';
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Rec = Record<string, unknown>;
@@ -187,7 +188,7 @@ test('retry refuses extra fields with 400 unknown_field and writes nothing', asy
 test('retry answers 202 with a runId, publishes spec-context, and a second retry while it runs is 409 conflict', async (t) => {
   const { b, sessionId, snapshotId, base } = await bench(t, { alignmentScenario: 'slow' });
   const stream = await b.subscribe(sessionId);
-  t.after(() => stream.close());
+  onTeardown(t, () => stream.close());
   const first = await b.client.post(`${base}/retry`, {});
   assert.equal(first.status, 202, first.text);
   assert.equal(typeof (first.json as Json)['runId'], 'string');

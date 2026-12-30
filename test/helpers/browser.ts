@@ -9,8 +9,13 @@
 import AxeBuilder from '@axe-core/playwright';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
+import { onTeardown } from './teardown.ts';
 import { startWorkbench, type Workbench, type WorkbenchOptions } from './fake-ai-cli.ts';
 import { SESSION_COOKIE } from './server.ts';
 
@@ -31,19 +36,27 @@ export interface BrowserHarness {
   openPage(hash?: string, options?: OpenPageOptions): Promise<Page>;
 }
 
-let built: Promise<unknown> | undefined;
-/** Builds `dist/ui` once per process, so the page runs the current source. */
-function buildUi(): Promise<unknown> {
-  built ??= run('npm', ['run', 'build:ui'], { cwd: new URL('../../', import.meta.url).pathname });
+let built: Promise<string> | undefined;
+/**
+ * Builds the UI once per process, so the page runs the current source, into a folder of its own: test files
+ * run in parallel, and a shared `dist/ui` would be rewritten by one while another's pages load from it.
+ */
+function buildUi(): Promise<string> {
+  built ??= (async () => {
+    const outDir = mkdtempSync(join(tmpdir(), 'prwb-ui-'));
+    process.once('exit', () => rmSync(outDir, { recursive: true, force: true }));
+    await run('npm', ['run', 'build:ui', '--', `--outdir=${outDir}`], { cwd: fileURLToPath(new URL('../../', import.meta.url)) });
+    return outDir;
+  })();
   return built;
 }
 
 export async function useBrowser(t: AfterHook, options: WorkbenchOptions = {}): Promise<BrowserHarness> {
-  await buildUi();
-  // Registered first, so the pages close before the server shuts down and removes its data.
+  const uiDir = await buildUi();
+  const bench = await startWorkbench(t, { ...options, uiDir });
+  // Registered last, so the pages close before the server shuts down and removes its data.
   const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const bench = await startWorkbench(t, options);
+  onTeardown(t, () => browser.close());
 
   const openPage = async (hash = '#/', opts: OpenPageOptions = {}): Promise<Page> => {
     const { client } = bench;

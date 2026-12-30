@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { startWorkbench, waitFor, type Workbench } from '../helpers/fake-ai-cli.ts';
+import { onTeardown } from '../helpers/teardown.ts';
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -75,7 +76,7 @@ test('an older snapshot stays readable and cannot be overridden', async (t) => {
 test('the risk event carries the snapshot, a revision and paths, and no class', async (t) => {
   const { bench, sessionId } = await riskBench(t);
   const stream = await bench.subscribe(sessionId);
-  t.after(() => stream.close());
+  onTeardown(t, () => stream.close());
   await bench.pushHead({ 'src/auth/more.js': 'export const x = 1;\n' });
   const refreshed = await bench.client.post(`/api/sessions/${sessionId}/refresh`);
   assert.equal(refreshed.status, 200, refreshed.text);
@@ -147,7 +148,7 @@ test('a provider that fails leaves the rule classes and says why', async (t) => 
 test('the AI result arrives as a risk event with cause ai', async (t) => {
   const { bench, sessionId } = await riskBench(t, { prFiles: AI_FILES, fake: { scenario: 'structured', risk: raise('src/util/pricing-notes.js', 'elevated') } });
   const stream = await bench.subscribe(sessionId);
-  t.after(() => stream.close());
+  onTeardown(t, () => stream.close());
   await bench.pushHead({ 'src/util/pricing-more.js': 'export const c = 3;\n' });
   const refreshed = await bench.client.post(`/api/sessions/${sessionId}/refresh`);
   assert.equal(refreshed.status, 200, refreshed.text);

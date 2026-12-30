@@ -27,7 +27,7 @@ export async function riskHarness(t: After, options: HarnessOptions = {}) {
   const appData = await useTempAppData(t);
   const paths = await ensureAppData({ dir: appData.dir });
   const db = openDatabase(join(appData.dir, 'review.db'));
-  t.after(() => db.close());
+  onTeardown(t, () => db.close());
   const store = createReviewStore(db);
   const published: Array<{ sessionId: string; event: string; data: unknown }> = [];
   const events = {
@@ -511,6 +511,7 @@ test('an override publishes a risk event with cause override and the path', asyn
 // ---------------------------------------------------------------- the rule file (T074, VO-015, US6)
 
 import { writeFile } from 'node:fs/promises';
+import { onTeardown } from '../helpers/teardown.ts';
 
 const RULE_FILE = 'risk-rules.json';
 

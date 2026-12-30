@@ -47,7 +47,7 @@ export function useSpecContext(sessionId: string, snapshotId: string | undefined
         const before = previous.current;
         if (before !== null && before.snapshotId === next.snapshotId) {
           const text = specAnnouncement(before, next);
-          if (text !== '') ctx.announce(text);
+          if (text !== '') ctx.announceBackground(text);
         }
         previous.current = next;
         setReport(next);

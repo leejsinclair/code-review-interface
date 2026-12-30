@@ -95,6 +95,17 @@ For an overall baseline after targeted runs:
 npm test
 ```
 
+### Keeping tests deterministic
+
+- Register cleanup with `onTeardown(t, ...)` from `test/helpers/teardown.ts`, not
+  `t.after`, in any test that uses a shared helper. `t.after` hooks run first to
+  last and stop at the first failure, which removes folders while the server still
+  writes to them and leaves the test file hanging.
+- In browser tests, assert on anything that changes after an action with `expect`
+  from `playwright/test`, which waits. `assert` on `count()` or `textContent()`
+  reads once, and the address changes before the page does.
+- Before focusing a button from the keyboard, wait for it to be enabled.
+
 ## 2. A full, copyable local scenario
 
 This standalone example reuses the existing harness instead of inventing a

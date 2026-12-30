@@ -30,6 +30,7 @@ import { useTempAppData } from '../helpers/app-data.ts';
 import { useFakeAiCli, type FakeAiCli, type FakeConfig } from '../helpers/fake-ai-cli.ts';
 import { seedSession } from '../helpers/risk-seed.ts';
 import { createSpecSandbox, specFolder, type SpecSandbox } from '../helpers/spec-sandbox.ts';
+import { onTeardown } from '../helpers/teardown.ts';
 
 const OWN = 'acme/job';
 const ENCLOSING = 'acme/project';
@@ -61,9 +62,9 @@ async function harness(t: { after(fn: () => unknown): void }, ai: FakeConfig = {
   const fake = await useFakeAiCli(t, ai);
   const paths = await ensureAppData({ dir: appData.dir });
   const sandbox = await createSpecSandbox();
-  t.after(() => sandbox.cleanup());
+  onTeardown(t, () => sandbox.cleanup());
   const db = openDatabase(join(appData.dir, 'review.db'));
-  t.after(() => db.close());
+  onTeardown(t, () => db.close());
   const store = createReviewStore(db);
   const manager = createRepositoryManager({ git: createGit({ hooksPath: paths.emptyHooks }), workspacesDir: paths.workspaces });
   const provider = createAiProvider('claude-code-cli', { providerHome: paths.providerHome });

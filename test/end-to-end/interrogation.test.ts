@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { invocationKind, startWorkbench, waitFor, type Workbench } from '../helpers/fake-ai-cli.ts';
+import { onTeardown } from '../helpers/teardown.ts';
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -175,7 +176,7 @@ test('VO-032 deltas arrive marked in progress and are then replaced by the label
   const bench = await startWorkbench(t, { fake: { scenario: 'slow', answer: ANSWER, summary: SUMMARY } });
   const { sessionId } = await started(bench);
   const stream = await bench.subscribe(sessionId);
-  t.after(() => stream.close());
+  onTeardown(t, () => stream.close());
   await bench.fake!.waitForInvocations(1); // the summary run, held
   const asked = (await ask(bench, sessionId, { scope: { type: 'pr' }, category: 'what', text: 'What changes?' })).json as Json;
   await bench.fake!.waitForInvocations(2);

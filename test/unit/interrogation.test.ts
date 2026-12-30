@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { AiProvider, AskEvent, AskRequest, ProviderCapabilities } from '../../src/contracts/ai-provider.ts';
 import { useTempAppData } from '../helpers/app-data.ts';
+import { onTeardown } from '../helpers/teardown.ts';
 
 const HEAD = 'a3f9c2e17b4d58e6f0a1c3b5d7e9f2a4c6b8d0e1';
 
@@ -50,7 +51,7 @@ test('VO-035 with one configured provider a question starts exactly one provider
   const { DEFAULT_LIMITS } = await import('../../src/core/limits.ts');
 
   const db = openDatabase(join(appData.dir, 'review.db'));
-  t.after(() => db.close());
+  onTeardown(t, () => db.close());
   const store = createReviewStore(db);
   const sessionId = '00000000-0000-4000-8000-000000000001';
   const snapshotId = '00000000-0000-4000-8000-000000000002';

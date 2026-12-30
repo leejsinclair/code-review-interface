@@ -114,7 +114,8 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
   if (!response.ok) {
     if (isErrorBody(data)) {
       const { code, message, platform, platformMessage } = data.error;
-      if (code === 'signin_required') location.hash = signinHashFor(location.hash);
+      // Several requests can be refused at once: the first one records the page to return to, and the rest keep it.
+      if (code === 'signin_required' && !location.hash.startsWith(SIGNIN_HASH)) location.hash = signinHashFor(location.hash);
       throw new ApiError(response.status, code, message, platform, platformMessage);
     }
     throw new ApiError(response.status, null, `Request failed with status ${response.status}.`);
