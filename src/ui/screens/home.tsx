@@ -11,12 +11,14 @@ import { failureOf, type ActionFailure } from '../components/action-notice.tsx';
 import { AsyncRegion } from '../components/async-region.tsx';
 import { IconButton } from '../components/icon-button.tsx';
 import { SessionQueue } from '../components/session-queue.tsx';
-import { TriageList } from '../components/triage-list.tsx';
+import { PullReview } from '../components/pull-review.tsx';
+import { toggleId, TriageList } from '../components/triage-list.tsx';
+import type { Decided } from '../components/decision-panel.tsx';
 import { ACTION_LABELS, DASHBOARD_LABELS, PR_FLAG_LABELS, TRIAGE_LABELS, homeEmptyState, openOnPlatform } from '../labels.ts';
 import { groupId, groupPullsByIssue } from '../state/issue-groups.ts';
 import { ageDays, isStale, STALE_DAYS } from '../state/pull-buckets.ts';
 import { pullKey } from '../state/review-queue.ts';
-import { buildTriage } from '../state/triage.ts';
+import { buildTriage, type TriageRow } from '../state/triage.ts';
 import { readDashboard, writeDashboard } from '../state/view-state.ts';
 
 const open = (sessionId: string): void => {
@@ -106,6 +108,8 @@ export function HomeScreen() {
   const [quickBusy, setQuickBusy] = useState<ReadonlySet<string>>(new Set());
   const [quickFailures, setQuickFailures] = useState<ReadonlyMap<string, ActionFailure>>(new Map());
   const [quickKept, setQuickKept] = useState<ReadonlySet<string>>(new Set());
+  /** The open row, as it was placed when it was opened. */
+  const [held, setHeld] = useState<TriageRow | null>(null);
   const factsRun = useRef(0);
   const now = useRef(Date.now()).current;
   const restored = useRef(false);
@@ -274,6 +278,41 @@ export function HomeScreen() {
     }
   };
 
+  const changePull = (pr: PullSummary, change: (p: PullSummary) => PullSummary): void =>
+    setGroups((current) => (current ?? []).map((g) => (g.repository === pr.repository ? { ...g, pulls: g.pulls.map((p) => (p.number === pr.number ? change(p) : p)) } : g)));
+  /** Puts the reviewer's recorded decision on the row. `keep`: it stays in the quick lane until cleared. */
+  const applyDecision = (pr: PullSummary, change: Partial<PullSummary>, keep: boolean): void => {
+    const key = pullKey(pr.repository, pr.number);
+    changePull(pr, ({ approvedByMe: _approved, changesRequestedByMe: _changes, decisionCommit: _commit, ...rest }) => ({ ...rest, ...change }));
+    setQuickKept((s) => {
+      const next = new Set(s);
+      if (keep) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+    reloadSessions();
+  };
+  const onSessionChanged = (pr: PullSummary, sessionId: string): void => {
+    if (pr.sessionId !== sessionId) changePull(pr, (p) => ({ ...p, sessionId }));
+    reloadSessions();
+  };
+  const onDecided = (row: TriageRow, decided: Decided): void =>
+    applyDecision(
+      row.pull,
+      decided.kind === 'withdrawn' ? {} : { ...(decided.kind === 'approved' ? { approvedByMe: true } : { changesRequestedByMe: true }), decisionCommit: decided.commit },
+      row.tier === 'quick' && decided.kind === 'approved',
+    );
+  /** Closing lets the row move; focus follows it, or goes to the list when it is out of sight. */
+  const toggleRow = (row: TriageRow): void => {
+    const isOpen = held !== null && pullKey(held.pull.repository, held.pull.number) === pullKey(row.pull.repository, row.pull.number);
+    setHeld(isOpen ? null : row);
+    setTimeout(() => {
+      const button = document.getElementById(toggleId(row.pull)) ?? document.getElementById('home-pulls');
+      button?.focus();
+      button?.scrollIntoView({ block: 'nearest' });
+    }, 0);
+  };
+
   /** One deliberate click, one write (II.4). The row keeps its place; its own fields say what the reviewer decided. */
   const decide = async (pr: PullSummary, work: () => Promise<Partial<PullSummary>>, keep: boolean): Promise<void> => {
     const key = pullKey(pr.repository, pr.number);
@@ -281,19 +320,7 @@ export function HomeScreen() {
     setQuickBusy((s) => new Set(s).add(key));
     setQuickFailures((m) => new Map([...m].filter(([k]) => k !== key)));
     try {
-      const change = await work();
-      setGroups((current) =>
-        (current ?? []).map((g) => ({
-          ...g,
-          pulls: g.pulls.map((p) => {
-            if (pullKey(p.repository, p.number) !== key) return p;
-            const { approvedByMe: _approved, changesRequestedByMe: _changes, decisionCommit: _commit, ...rest } = p;
-            return { ...rest, ...change };
-          }),
-        })),
-      );
-      setQuickKept((s) => (keep ? new Set(s).add(key) : without(s)));
-      reloadSessions();
+      applyDecision(pr, await work(), keep);
     } catch (e) {
       setQuickFailures((m) => new Map(m).set(key, failureOf(e)));
     } finally {
@@ -347,7 +374,7 @@ export function HomeScreen() {
   const factsByKey = new Map(Object.entries(facts).flatMap(([repo, list]) => (list ?? []).map((f) => [pullKey(repo, f.number), f] as const)));
   // Two platforms can both have an acme/widgets #1, and sessions of the one used before are kept.
   const platformSessions = workspace.state === 'loaded' ? sessionList.filter((s) => s.platform === workspace.value.platform) : [];
-  const triage = byPriority ? buildTriage(all, platformSessions, now, { facts: factsByKey, kept: quickKept }) : null;
+  const triage = byPriority ? buildTriage(all, platformSessions, now, { facts: factsByKey, kept: quickKept, held }) : null;
   const platformName = (platform: string): string => platformNames[platform] ?? platform;
   const pullPlatformName = workspace.state === 'loaded' ? platformName(workspace.value.platform) : 'the platform';
   const pullPlatformLabel = openOnPlatform(pullPlatformName);
@@ -357,7 +384,7 @@ export function HomeScreen() {
       <h1 class="page-header">Home</h1>
 
       <section class="panel stack" aria-labelledby="home-pulls">
-        <h2 id="home-pulls">{DASHBOARD_LABELS.openPullRequests}</h2>
+        <h2 id="home-pulls" tabIndex={-1}>{DASHBOARD_LABELS.openPullRequests}</h2>
         {refreshing && (
           <p class="muted" role="status" data-testid="pulls-refreshing">{DASHBOARD_LABELS.refreshing}</p>
         )}
@@ -456,7 +483,7 @@ export function HomeScreen() {
         {(groups ?? []).filter((g) => g.approvalsNote !== undefined).map((g) => (
           <p key={g.repository} class="muted" data-testid={`approvals-note-${g.repository}`}>{`${g.repository}: ${g.approvalsNote}`}</p>
         ))}
-        {triage !== null && rows.length > 0 && (
+        {triage !== null && (rows.length > 0 || held !== null) && (
           <TriageList
             triage={triage}
             lane={{
@@ -471,14 +498,15 @@ export function HomeScreen() {
               onClear: () => setQuickKept(new Set()),
             }}
             filter={repository === null && needle === '' ? null : wanted}
-            expanded={expandedTiers}
-            onExpandedChange={(next) => {
+            tiersOpen={expandedTiers}
+            onTiersOpenChange={(next) => {
               setExpandedTiers(next);
               writeDashboard({ expandedTiers: next });
             }}
-            starting={starting}
             platformLabel={pullPlatformLabel}
-            onStart={(p) => void start(p)}
+            open={held === null ? null : pullKey(held.pull.repository, held.pull.number)}
+            onToggle={toggleRow}
+            expanded={(row) => <PullReview pull={row.pull} platformName={pullPlatformName} onChanged={(id) => onSessionChanged(row.pull, id)} onDecided={(d) => onDecided(row, d)} />}
           />
         )}
         {!byPriority && issueGroups.map((g) => {

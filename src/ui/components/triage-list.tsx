@@ -1,10 +1,11 @@
 // Home's priority tiers (specs/009-priority-tiers): Urgent and Important show their first rows with the rest one
 // click away; Information only starts closed. Every row states the rules that placed it.
 
+import type { ComponentChild } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
-import { CircleCheck, ExternalLink, GitCommitHorizontal } from 'lucide-preact';
+import { ChevronDown, ChevronUp, CircleCheck, ExternalLink, GitCommitHorizontal } from 'lucide-preact';
 import type { PullSummary } from '../../contracts/http.ts';
-import { ACTION_LABELS, ICON_LABELS, PR_FLAG_LABELS, QUICK_LABELS, REVIEW_LABELS, TRIAGE_LABELS } from '../labels.ts';
+import { EXPANDED_LABELS, ICON_LABELS, PR_FLAG_LABELS, QUICK_LABELS, REVIEW_LABELS, TRIAGE_LABELS } from '../labels.ts';
 import { pullKey } from '../state/review-queue.ts';
 import { quietText, type TierId, type Triage, type TriageRow } from '../state/triage.ts';
 import { ActionNotice, type ActionFailure } from './action-notice.tsx';
@@ -62,17 +63,27 @@ function QuickDecision(props: { row: TriageRow; lane: QuickLane }) {
   );
 }
 
-type RowProps = { starting: string | null; platformLabel: string; onStart: (pr: PullSummary) => void };
+type RowProps = {
+  platformLabel: string;
+  /** The open row's `pullKey`. */
+  open: string | null;
+  onToggle: (row: TriageRow) => void;
+  /** What an open row shows. */
+  expanded: (row: TriageRow) => ComponentChild;
+};
+/** The id of a row's Open review button, so focus can come back to it. */
+export const toggleId = (pr: PullSummary): string => `open-${pr.repository}-${pr.number}`;
 
 function Row(props: RowProps & { row: TriageRow; lane: QuickLane }) {
-  const { row, starting, lane } = props;
-  const quick = row.tier === 'quick';
+  const { row, lane } = props;
   const pr = row.pull;
+  const open = props.open === pullKey(pr.repository, pr.number);
+  // An open row is decided in the open view, which knows what was read.
+  const quick = row.tier === 'quick' && !open;
   const key = `${pr.repository}-${pr.number}`;
-  const resume = pr.sessionId !== undefined;
-  const action = resume ? ACTION_LABELS.resumeReview : ACTION_LABELS.startReview;
+  const action = open ? EXPANDED_LABELS.close : EXPANDED_LABELS.open;
   return (
-    <li class="triage-row" data-testid={`pr-item-${key}`} data-tier={row.tier} aria-busy={starting === key ? 'true' : undefined}>
+    <li class="triage-row" data-testid={`pr-item-${key}`} data-tier={row.tier} data-open={open ? 'true' : undefined}>
       <span>
         {row.risk !== undefined ? (
           <RiskBadge riskClass={row.risk} />
@@ -124,11 +135,13 @@ function Row(props: RowProps & { row: TriageRow; lane: QuickLane }) {
             <ExternalLink size={16} aria-hidden="true" focusable="false" />
           </a>
         )}
-        <button type="button" data-testid={resume ? 'resume-review' : 'start-review'} aria-label={`${action}, #${pr.number} ${pr.title}`} disabled={starting !== null} onClick={() => props.onStart(pr)}>
+        <button type="button" id={toggleId(pr)} data-testid="open-review" aria-expanded={open} aria-label={`${action}, #${pr.number} ${pr.title}`} onClick={() => props.onToggle(row)}>
           {action}
+          {open ? <ChevronUp size={14} aria-hidden="true" focusable="false" /> : <ChevronDown size={14} aria-hidden="true" focusable="false" />}
         </button>
         {quick && <QuickDecision row={row} lane={lane} />}
       </span>
+      {open && <div class="triage-open">{props.expanded(row)}</div>}
     </li>
   );
 }
@@ -139,12 +152,13 @@ export function TriageList(
     lane: QuickLane;
     /** Keeps the rows a filter matches; every match is shown. */
     filter: ((pr: PullSummary) => boolean) | null;
-    expanded: readonly string[];
-    onExpandedChange: (next: string[]) => void;
+    tiersOpen: readonly string[];
+    onTiersOpenChange: (next: string[]) => void;
   },
 ) {
-  const { filter, expanded, lane } = props;
-  const tiers = props.triage.tiers.map((t) => ({ id: t.id, rows: filter === null ? t.rows : t.rows.filter((r) => filter(r.pull)) }));
+  const { filter, tiersOpen, lane } = props;
+  const isOpen = (r: TriageRow): boolean => props.open === pullKey(r.pull.repository, r.pull.number);
+  const tiers = props.triage.tiers.map((t) => ({ id: t.id, rows: filter === null ? t.rows : t.rows.filter((r) => filter(r.pull) || isOpen(r)) }));
   /** A row approved here still shows, but it is no longer work. */
   const left = (rows: readonly TriageRow[]): number => rows.filter((r) => !(r.tier === 'quick' && lane.kept.has(pullKey(r.pull.repository, r.pull.number)))).length;
   return (
@@ -162,14 +176,14 @@ export function TriageList(
         <p class="muted" data-testid="triage-labels-missing">{TRIAGE_LABELS.labelsMissing}</p>
       )}
       {tiers.map((t) => {
-        const open = expanded.includes(t.id);
-        const shown = open || filter !== null ? t.rows : t.rows.slice(0, FIRST_ROWS[t.id]);
+        const open = tiersOpen.includes(t.id);
+        const shown = open || filter !== null ? t.rows : t.rows.filter((r, i) => i < FIRST_ROWS[t.id] || isOpen(r));
         const more = t.rows.length - FIRST_ROWS[t.id];
         const lateFrom = shown.findIndex((r) => r.late);
         const rows = (list: readonly TriageRow[]) => (
           <ul class="list" data-testid="pr-list">
             {list.map((row) => (
-              <Row key={`${row.pull.repository}-${row.pull.number}`} row={row} lane={lane} starting={props.starting} platformLabel={props.platformLabel} onStart={props.onStart} />
+              <Row key={`${row.pull.repository}-${row.pull.number}`} row={row} lane={lane} platformLabel={props.platformLabel} open={props.open} onToggle={props.onToggle} expanded={props.expanded} />
             ))}
           </ul>
         );
@@ -201,7 +215,7 @@ export function TriageList(
                 type="button"
                 data-testid={`triage-more-${t.id}`}
                 aria-expanded={open}
-                onClick={() => props.onExpandedChange(open ? expanded.filter((x) => x !== t.id) : [...expanded, t.id])}
+                onClick={() => props.onTiersOpenChange(open ? tiersOpen.filter((x) => x !== t.id) : [...tiersOpen, t.id])}
               >
                 {open ? (FIRST_ROWS[t.id] === 0 ? 'Hide' : `Show the first ${FIRST_ROWS[t.id]} only`) : FIRST_ROWS[t.id] === 0 ? `Show ${more}` : `Show ${more} more`}
               </button>

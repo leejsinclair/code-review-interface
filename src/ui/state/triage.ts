@@ -33,6 +33,8 @@ export type TriageExtras = {
   facts?: ReadonlyMap<string, PullFacts>;
   /** Keys the reviewer approved in the lane and has not cleared: they keep their place. */
   kept?: ReadonlySet<string>;
+  /** The row that is open: it keeps the tier, reasons and place it had, while its class and flags stay current (spec 011, FR-002). */
+  held?: TriageRow | null;
 };
 
 export type Triage = {
@@ -139,13 +141,24 @@ export function buildTriage(pulls: readonly PullSummary[], sessions: readonly Se
     const key = branchKey(p.repository, p.targetBranch);
     byTarget.set(key, [...(byTarget.get(key) ?? []), p]);
   }
+  const isHeld = (pr: PullSummary): boolean => extras.held != null && pullKey(extras.held.pull.repository, extras.held.pull.number) === pullKey(pr.repository, pr.number);
+  let heldNow: TriageRow | undefined;
   const rows = pulls.map((pr) => {
     const stackedOn = pr.fromFork === true ? [] : (byTarget.get(branchKey(pr.repository, pr.sourceBranch)) ?? []).filter((p) => p.number !== pr.number);
     const key = pullKey(pr.repository, pr.number);
-    return placeRow(pr, bySession.get(key), stackedOn, now, extras.facts?.get(key), extras.kept?.has(key) === true);
+    const placed = placeRow(pr, bySession.get(key), stackedOn, now, extras.facts?.get(key), extras.kept?.has(key) === true);
+    if (extras.held == null || !isHeld(pr)) return placed;
+    heldNow = placed;
+    return { ...extras.held, pull: pr };
   });
+  // Sorted by what the held row was, shown with what it is: its class and new commits are current.
+  const current = (row: TriageRow): TriageRow => {
+    if (heldNow === undefined || !isHeld(row.pull)) return row;
+    const { risk: _risk, ...rest } = row;
+    return { ...rest, newCommits: heldNow.newCommits, ...(heldNow.risk === undefined ? {} : { risk: heldNow.risk }) };
+  };
   return {
-    tiers: (['urgent', 'quick', 'important', 'info'] as const).map((id) => ({ id, rows: rows.filter((r) => r.tier === id).sort(compare) })),
+    tiers: (['urgent', 'quick', 'important', 'info'] as const).map((id) => ({ id, rows: rows.filter((r) => r.tier === id).sort(compare).map(current) })),
     labelsMissing: pulls.some((p) => p.labels === undefined),
   };
 }

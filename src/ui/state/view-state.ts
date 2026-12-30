@@ -12,6 +12,9 @@ export const COLLAPSED_GROUPS_MAX = 500;
 export const COLLAPSED_LANES_MAX = 10;
 /** Files marked viewed in one tab; far above any real pull request. */
 export const VIEWED_MAX = 5000;
+/** The longest comment kept while unfinished (the longest any platform takes), and how many are kept for one session. */
+export const UNFINISHED_MAX = 65_536;
+export const UNFINISHED_MAX_ENTRIES = 50;
 
 export type SessionViewState = {
   draft: string;
@@ -30,6 +33,10 @@ export type SessionViewState = {
   riskScope: 'auto' | RiskClass;
   /** Paths the reviewer has marked viewed, in this tab only. */
   viewed: string[];
+  /** The commit the viewed marks were made on; marks of another commit do not count (spec 011, FR-007). */
+  viewedHead?: string;
+  /** Unfinished comments and messages by where they belong ('decision', or 'line path:side:start-end'), in this tab only. */
+  unfinished: Record<string, string>;
 };
 
 export type DashboardViewState = {
@@ -118,6 +125,11 @@ function cleanViewed(x: unknown): string[] {
   return [...new Set(x.filter(isStr))].slice(0, VIEWED_MAX);
 }
 
+function cleanUnfinished(x: unknown): Record<string, string> {
+  if (!isObj(x)) return {};
+  return Object.fromEntries(Object.entries(x).filter((e): e is [string, string] => isStr(e[1]) && e[1].trim() !== '').map(([k, v]) => [k, v.slice(0, UNFINISHED_MAX)] as const).slice(-UNFINISHED_MAX_ENTRIES));
+}
+
 function cleanScroll(x: unknown): Record<string, number> {
   const out: Record<string, number> = {};
   if (!isObj(x)) return out;
@@ -134,7 +146,7 @@ function capScroll(s: Record<string, number>): Record<string, number> {
 }
 
 function defaultsSession(): SessionViewState {
-  return { draft: '', category: 'what', answerFor: 'technical', scope: { type: 'pr' }, scroll: {}, fileOrder: 'risk', riskScope: 'auto', viewed: [] };
+  return { draft: '', category: 'what', answerFor: 'technical', scope: { type: 'pr' }, scroll: {}, fileOrder: 'risk', riskScope: 'auto', viewed: [], unfinished: {} };
 }
 
 function parseSession(x: unknown): SessionViewState {
@@ -149,7 +161,9 @@ function parseSession(x: unknown): SessionViewState {
     fileOrder: x.fileOrder === 'diff' ? 'diff' : 'risk',
     riskScope: cleanRiskScope(x.riskScope),
     viewed: cleanViewed(x.viewed),
+    unfinished: cleanUnfinished(x.unfinished),
   };
+  if (isStr(x.viewedHead)) out.viewedHead = x.viewedHead;
   if (isStr(x.lastDiffPath)) out.lastDiffPath = x.lastDiffPath;
   if (x.fileListCollapsed === true) out.fileListCollapsed = true;
   if (x.markdownPreview === true) out.markdownPreview = true;
@@ -179,8 +193,16 @@ export function writeSession(id: string, patch: Partial<SessionViewState>): void
     fileOrder: 'fileOrder' in patch ? patch.fileOrder : cur.fileOrder,
     riskScope: 'riskScope' in patch ? patch.riskScope : cur.riskScope,
     viewed: 'viewed' in patch ? patch.viewed : cur.viewed,
+    viewedHead: 'viewedHead' in patch ? patch.viewedHead : cur.viewedHead,
+    unfinished: 'unfinished' in patch ? patch.unfinished : cur.unfinished,
   });
   save(sessionKey(id), { v: 1, ...merged });
+}
+
+/** Keeps unfinished text under its key; empty text forgets it. */
+export function keepUnfinished(id: string, key: string, text: string): void {
+  const { [key]: _old, ...rest } = readSession(id).unfinished;
+  writeSession(id, { unfinished: text.trim() === '' ? rest : { ...rest, [key]: text } });
 }
 
 export function clearSession(id: string): void {

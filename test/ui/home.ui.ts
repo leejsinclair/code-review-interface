@@ -245,7 +245,7 @@ test('the last known list shows at once while a fresh one loads, then is replace
   await page.reload();
   await byId(page, 'pr-item-acme/gadgets-10').waitFor();
   await byId(page, 'pulls-refreshing').waitFor();
-  assert.equal(await byId(page, 'pr-item-acme/gadgets-10').locator('[data-testid="start-review"], [data-testid="resume-review"]').count(), 1, 'cached rows can be acted on');
+  assert.equal(await byId(page, 'pr-item-acme/gadgets-10').locator('[data-testid="open-review"]').count(), 1, 'cached rows can be acted on');
 
   release();
   await byId(page, 'pulls-refreshing').waitFor({ state: 'detached' });

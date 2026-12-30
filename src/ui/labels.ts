@@ -116,6 +116,33 @@ export const QUICK_LABELS = {
   withdrawOn: (number: number, platformName: string): string => `Withdraw your approval of #${number} on ${platformName}`,
 } as const;
 
+/** An open row on Home (specs/011-expanded-view). Counts and names what was read; never a verdict. */
+export const EXPANDED_LABELS = {
+  open: 'Open review',
+  close: 'Close',
+  fullReview: 'Open full review',
+  group: { must: 'Must read (Critical)', should: 'Should read (Elevated)', unknown: 'Not classified yet', rest: 'The rest (Normal and Low)' },
+  classifying: 'Its files are still being classified, so more of them may turn out to matter.',
+  viewedNext: 'Mark viewed, go to next',
+  viewed: 'Mark viewed',
+  unview: 'Mark not viewed',
+  nextUnread: 'Go to next unread',
+  allViewed: 'All viewed, Approve now',
+  approveNote: (commit: string, platformName: string): string => `Posts your approval of ${commit.slice(0, 7)} on ${platformName}.`,
+  messageGoesToo: 'The message in the box below goes with it.',
+  confirmHeading: 'Before you approve',
+  approveAnyway: 'Approve anyway',
+  keepReading: 'Keep reading',
+  goTo: (name: string): string => `Go to ${name}`,
+  matchingTest: 'Matching test',
+  noTest: 'No matching test',
+  noTestNote: 'No test file changed here has this file’s name, so check how it was tested.',
+  matchedByName: 'Matched by file name only.',
+  commentOn: (line: number, side: 'head' | 'base'): string => `Comment on ${side === 'head' ? 'new' : 'old'} line ${line}`,
+  lineGone: 'This line is not in the diff any more, so the platform may refuse the comment.',
+  otherComments: (n: number): string => `${n} ${n === 1 ? 'comment is' : 'comments are'} not on a line shown here. The full review has them.`,
+} as const;
+
 /** What a path rule found, in a few words. A rule not listed shows its own id. */
 const QUICK_RULES: Readonly<Record<string, string>> = {
   'R-LOCKFILE': 'lockfile',

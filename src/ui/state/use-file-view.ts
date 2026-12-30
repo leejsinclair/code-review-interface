@@ -16,15 +16,16 @@ export type FileView = {
   toggleViewed(path: string): void;
 };
 
-export function useFileView(sessionId: string): FileView {
+/** `head` is the commit on screen: marks made on another commit do not count, and the first new mark drops them. */
+export function useFileView(sessionId: string, head?: string): FileView {
   const [state, setState] = useState(() => {
     const s = readSession(sessionId);
-    return { order: s.fileOrder, scope: s.riskScope, viewed: s.viewed };
+    return { order: s.fileOrder, scope: s.riskScope, viewed: s.viewed, viewedHead: s.viewedHead };
   });
   return {
     order: state.order,
     scope: state.scope,
-    viewed: new Set(state.viewed),
+    viewed: new Set(head === undefined || state.viewedHead === head ? state.viewed : []),
     setOrder(order) {
       writeSession(sessionId, { fileOrder: order });
       setState((s) => ({ ...s, order }));
@@ -35,10 +36,12 @@ export function useFileView(sessionId: string): FileView {
     },
     toggleViewed(path) {
       // Read the stored list, not the render's copy, so two quick ticks both land.
-      const current = readSession(sessionId).viewed;
+      const stored = readSession(sessionId);
+      const viewedHead = head ?? stored.viewedHead;
+      const current = stored.viewedHead === viewedHead ? stored.viewed : [];
       const viewed = current.includes(path) ? current.filter((p) => p !== path) : [...current, path];
-      writeSession(sessionId, { viewed });
-      setState((s) => ({ ...s, viewed }));
+      writeSession(sessionId, { viewed, ...(viewedHead === undefined ? {} : { viewedHead }) });
+      setState((s) => ({ ...s, viewed, viewedHead }));
     },
   };
 }
