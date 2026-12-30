@@ -14,6 +14,10 @@ Home sorts the open pull requests in every clone under your base folder into thr
 
 ![Home screen with open merge requests in priority tiers: one lockfile change in Quick approvals with an Approve button, and the rest in Important with the reason each is there](docs/screenshots/review-queue.png)
 
+### Review without leaving Home
+
+**Open review** opens a pull request in its row. Its files are grouped by class: Critical to read first, then Elevated, with the rest closed. A Critical file shows the changed test with the same file name beside it, or says there is none. You can comment on a line, request changes, approve, withdraw or override a file's class there. Once every Critical and Elevated file is marked viewed, "All viewed, Approve now" appears; only clicking it approves. If you approve with something unread or a comment unfinished, the workbench names it and asks again. The row keeps its place until you close it, and **Open full review** has everything else.
+
 ### Quick approvals
 
 Approving from the lane posts your approval of the listed commit. If the pull request has new commits, or a check, thread or change request now rules it out, nothing is posted and the row says why. An approved row keeps its place, with Withdraw beside it, until you clear it.
