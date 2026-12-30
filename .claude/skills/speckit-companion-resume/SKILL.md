@@ -1,14 +1,17 @@
 ---
 name: speckit-companion-resume
-description: Continue the spec-driven pipeline from the last completed step, carrying recorded decisions into scope, and dispatch the next command
+description: Continue the spec-driven pipeline from the last completed step, carrying
+  recorded decisions into scope, and dispatch the next command
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: alfredoperez
-  source: companion:commands/speckit.companion.resume.md
-  version: 0.28.0
+  source: extension:companion
+  version: 0.45.0
 user-invocable: true
 disable-model-invocation: false
 ---
+
+# Companion Resume Skill
 
 # Resume Spec
 
@@ -52,6 +55,8 @@ Commands are named in dot form throughout this body, `speckit.companion.plan`, b
      Do not dispatch anything.
    - **`empty: true`** (no recorded state and no spec files) → print
      `Nothing to resume (no spec files or recorded state found).` and stop.
+   - **`nextCommand` is null** (this change was split into slices) → print
+     `nextActionLabel` and stop. Do not dispatch anything.
    - **`nextTask` is set** (inside the implement step) → continue implementation at
      `nextTask`: invoke `speckit.implement`, instructing it to resume at the next
      unchecked task.

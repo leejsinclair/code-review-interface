@@ -8,6 +8,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: github-spec-kit
   source: preset:integrated-tdd
+  version: 0.3.0
 user-invocable: true
 disable-model-invocation: false
 ---
