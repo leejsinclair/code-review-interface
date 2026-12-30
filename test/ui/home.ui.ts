@@ -19,6 +19,9 @@ function brokenRecovers() {
   return [{ request: { method: 'GET', url: LIST('acme/broken') }, response: sprockets.response }];
 }
 
+/** Your sessions are a closed line under the priority tiers; the choice is kept in the tab. */
+const showSessions = (page: Page) => byId(page, 'sessions-toggle').click();
+
 /** The list grouped by issue; Home opens on the priority tiers (test/ui/triage.ui.ts). The choice is kept in the tab. */
 const byIssue = (page: Page) => byId(page, 'dashboard-arrange').selectOption('issue');
 
@@ -32,9 +35,8 @@ test('the open pull requests come before your sessions, and rows name their repo
   await byId(page, 'pr-item-acme/gizmos-20').waitFor();
 
   assert.equal(await page.locator('h1').count(), 1);
-  assert.equal(await page.locator('h1').textContent(), 'Home');
-  const headings = await page.locator('h2').allTextContents();
-  assert.deepEqual(headings, ['Open pull requests', 'Your review sessions']);
+  assert.match((await page.locator('h1').textContent()) ?? '', /need/);
+  assert.deepEqual(await page.locator('h2').allTextContents(), ['Your review sessions (0)']);
 
   const ids = await rowIds(page);
   assert.ok(ids.includes('pr-item-acme/widgets-1') && ids.includes('pr-item-acme/gadgets-10') && ids.includes('pr-item-acme/sprockets-30'));
@@ -78,9 +80,7 @@ test('the text and repository filters narrow the rows; an empty result offers Cl
   assert.ok((await rowIds(page)).length > 4);
   assert.equal(await byId(page, 'dashboard-filter').inputValue(), '');
 
-  const select = byId(page, 'dashboard-repository-filter');
-  assert.equal(await select.locator('option').first().textContent(), 'All repositories');
-  await select.selectOption('acme/gadgets');
+  await byId(page, 'repository-acme/gadgets').click();
   assert.deepEqual(await allRowIds(page), ['pr-item-acme/gadgets-10'], 'the approved one is hidden by default');
   // gadgets-11 is approved by the signed-in user, so it sits below the current rows.
   await byId(page, 'dashboard-hide-approved').uncheck();
@@ -133,7 +133,8 @@ test('a failed session list shows a failed state with Retry, never an empty list
   await page.waitForSelector('[data-testid="async-sessions"][data-state="failed"]');
   await page.unroute('**/api/sessions');
   await byId(page, 'retry-sessions').click();
-  await page.waitForSelector('[data-testid="async-sessions"]:not([data-state="failed"])');
+  await byId(page, 'sessions-toggle').click();
+  assert.match(await page.locator('section[aria-labelledby="home-sessions"]').innerText(), /You have not started a review yet/);
 });
 
 test('a session whose repository is no longer found says Open (read only); skipped folders link to Setup', async (t) => {
@@ -161,10 +162,10 @@ test('the filter and scroll position are restored on returning to #/ (FR-055)', 
   const b = await useBrowser(t, { extraClones: OTHERS, extra: brokenRecovers() });
   const page = await b.openPage('#/', { height: 260 });
   await byId(page, 'pr-item-acme/gizmos-20').waitFor();
-  await byId(page, 'dashboard-repository-filter').selectOption('acme/gadgets');
+  await byId(page, 'repository-acme/gadgets').click();
   await byId(page, 'dashboard-filter').fill('gadget');
   await byId(page, 'dashboard-filter').fill('');
-  await byId(page, 'dashboard-repository-filter').selectOption('');
+  await byId(page, 'repository-acme/gadgets').click();
   await byId(page, 'dashboard-filter').fill('pr-');
   await page.evaluate(() => window.scrollTo(0, 120));
   const before = await page.evaluate(() => window.scrollY);
@@ -308,6 +309,7 @@ test('your sessions form a review queue: lanes with counts, approved collapsed, 
   const page = await b.openPage('#/');
   // The lane comes from the pull request list, so wait for it before reading the lanes.
   await byId(page, 'pr-item-acme/gizmos-20').waitFor();
+  await showSessions(page);
   await byId(page, 'queue-lane-in-progress').waitFor();
   assert.ok(((await byId(page, 'queue-count-in-progress').textContent()) ?? '').endsWith('1 in progress'));
   assert.ok(((await byId(page, 'queue-count-new-commits').textContent()) ?? '').endsWith('0 with new commits'));
@@ -358,6 +360,7 @@ test('a moved head puts the session in the new commits lane, first', async (t) =
     await route.fulfill({ response, json: groups });
   });
   await page.reload();
+  await showSessions(page);
   const lane = byId(page, 'queue-lane-new-commits');
   await lane.waitFor();
   assert.equal(await page.locator('details.queue-lane').first().getAttribute('data-lane'), 'new-commits');

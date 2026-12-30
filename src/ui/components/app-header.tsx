@@ -46,6 +46,8 @@ export function AppHeader() {
     };
   }, [settingsPage]);
 
+  // Home puts its filter and its own status in the slot.
+  const home = /^(#\/?)?$/.test(hash);
   const conn = connection(info);
   const platformName = info.platforms?.descriptors.find((d) => d.id === info.workspace?.platform)?.displayName ?? info.workspace?.platform;
   return (
@@ -63,10 +65,11 @@ export function AppHeader() {
       <a class="app-title" href="#/">
         PR Review Workbench
       </a>
-      {info.workspace !== null && (
+      <div id="header-slot" class="header-slot" />
+      {!home && info.workspace !== null && (
         <span data-testid="workspace-identity">{`Base folder ${info.workspace.baseFolder} · ${platformName ?? ''}`}</span>
       )}
-      <span class="spacer" />
+      {!home && <span class="spacer" />}
       <span data-testid="connection-state" data-state={conn.state}>
         {conn.text}
       </span>

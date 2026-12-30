@@ -55,12 +55,12 @@ test('the list shows at once; the lane fills behind it with five rows, each sayi
   const { page, release } = await openQueue(t);
   await byId(page, 'quick-reading').waitFor();
   assert.deepEqual(await lane(page), []);
-  assert.equal(await byId(page, 'triage-count-important').textContent(), ' · 120 to plan for');
+  assert.match((await byId(page, 'triage-summary').textContent()) ?? '', /120 to plan for/);
   release();
   await settled(page);
   assert.deepEqual(await lane(page), [9, 8, 7, 6, 5], 'Normal before Low, then longest quiet');
   assert.equal(await byId(page, 'triage-more-quick').textContent(), 'Show 4 more');
-  assert.match((await row(page, 8).textContent()) ?? '', /1 file, \+4 −2: lockfile \(1\)\. Checks passed, no open threads\./);
+  assert.match((await row(page, 8).textContent()) ?? '', /Lockfile only\. Checks passed, no open threads\./);
   assert.match((await byId(page, 'triage-tier-important').textContent()) ?? '', /classed Elevated/);
   await byId(page, 'triage-more-important').click();
   assert.match((await row(page, 40).textContent()) ?? '', /A check failed\./);
@@ -79,7 +79,7 @@ test('one click approves one row, which keeps its place; Withdraw takes it back;
   assert.equal(typeof requestId, 'string');
   assert.deepEqual(sent, { repository: 'acme/widgets', prNumber: 8, expectedHead: HEAD });
   assert.deepEqual(await lane(page), [9, 8, 7, 6, 5]);
-  assert.equal(await byId(page, 'triage-count-quick').textContent(), ' · 8 quick to approve', 'a finished row is no longer counted');
+  assert.match((await byId(page, 'triage-summary').textContent()) ?? '', /^8 quick approvals/, 'a finished row is no longer counted');
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-testid')), 'pr-approved', 'focus is not on another approve button');
   await page.keyboard.press('Enter');
   assert.equal(posts.length, 1);
@@ -91,10 +91,10 @@ test('one click approves one row, which keeps its place; Withdraw takes it back;
   assert.deepEqual(posts[1]!.body['action'], { kind: 'withdraw_decision' });
 
   await row(page, 8).locator('[data-testid="quick-approve"]').click();
-  await byId(page, 'quick-clear').click();
+  await byId(page, 'triage-clear-quick').click();
   assert.deepEqual(await lane(page), [9, 7, 6, 5, 4]);
-  assert.equal(await byId(page, 'triage-count-info').textContent(), ' · 1 for information');
-  assert.equal(await byId(page, 'quick-clear').count(), 0);
+  assert.match((await byId(page, 'triage-summary').textContent()) ?? '', / 1 for information$/);
+  assert.equal(await byId(page, 'triage-clear-quick').count(), 0);
 });
 
 test('a row with unmatched files cannot be approved until this commit was opened', async (t) => {
@@ -103,10 +103,9 @@ test('a row with unmatched files cannot be approved until this commit was opened
   const { page, release } = await openQueue(t, { ...setup, sessions: [session(2, HEAD), session(3, 'b'.repeat(40))] });
   release();
   await settled(page);
-  const enabled = async (n: number) => row(page, n).locator('[data-testid="quick-approve"]').isEnabled();
-  assert.deepEqual([await enabled(1), await enabled(2), await enabled(3)], [false, true, false]);
-  assert.match((await row(page, 1).textContent()) ?? '', /No rule matched 2 files\..*Open it first, then approve\./);
-  assert.equal(await row(page, 2).locator('[data-testid="quick-must-open"]').count(), 0);
+  const offered = async (n: number) => row(page, n).locator('[data-testid="quick-approve"]').count();
+  assert.deepEqual([await offered(1), await offered(2), await offered(3)], [0, 1, 0]);
+  assert.match((await row(page, 1).textContent()) ?? '', /No rule matched 2 files\..*Open review/);
 });
 
 test('a session of the same number on another platform says nothing about this one', async (t) => {
@@ -115,7 +114,7 @@ test('a session of the same number on another platform says nothing about this o
   release();
   await settled(page);
   assert.deepEqual(await lane(page), [1]);
-  assert.equal(await row(page, 1).locator('[data-testid="quick-approve"]').isEnabled(), false);
+  assert.equal(await row(page, 1).locator('[data-testid="quick-approve"]').count(), 0);
 });
 
 test('a refused click stays on the row with the reason', async (t) => {
@@ -132,7 +131,7 @@ test('when the facts cannot be read Home says so and everything stays to be revi
   release();
   await byId(page, 'quick-failed').waitFor();
   assert.deepEqual(await lane(page), []);
-  assert.equal(await byId(page, 'triage-count-important').textContent(), ' · 120 to plan for');
+  assert.match((await byId(page, 'triage-summary').textContent()) ?? '', /120 to plan for/);
 });
 
 test('the lane fits a narrow window and reads in dark mode', async (t) => {

@@ -62,7 +62,7 @@ test('T-RELEASE and T-SECURITY are Urgent at once', () => {
 
 test('T-STACKED: another open pull request targets its branch and it is stale', () => {
   const child = pull(2, { targetBranch: 'feature/1' });
-  assert.deepEqual(place([pull(1, quietSince(3)), child]).rules, ['T-STACKED', 'T-WAIT']);
+  assert.deepEqual(place([pull(1, quietSince(3)), child]).rules, ['T-STACKED'], 'being quiet is part of that rule, so it is not said twice');
   assert.match(place([pull(1, quietSince(3)), child]).text, /#2/);
   assert.equal(place([pull(1), child]).tier, 'important', 'recent activity');
   assert.deepEqual(place([pull(1, quietSince(3)), { ...child, repository: 'ws/b' }]).rules, ['T-WAIT'], 'another repository');

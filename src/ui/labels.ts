@@ -94,7 +94,18 @@ export const DASHBOARD_LABELS = {
 /** Home's priority tiers (specs/009-priority-tiers). */
 export const TRIAGE_LABELS = {
   tier: { urgent: 'Urgent', quick: 'Quick approvals', important: 'Important', info: 'Information only' },
-  summary: { urgent: 'need you now', quick: 'quick to approve', important: 'to plan for', info: 'for information' },
+  headline: (n: number): string => (n === 0 ? 'Nothing needs you right now' : n === 1 ? '1 needs you now' : `${n} need you now`),
+  subline: (quick: number, important: number, info: number): string => `${quick} quick ${quick === 1 ? 'approval' : 'approvals'}, ${important} to plan for, ${info} for information`,
+  noMatch: { urgent: 'Nothing urgent matches the filter.', quick: 'No quick approval matches the filter.', important: 'Nothing important matches the filter.', info: 'Nothing here.' },
+  columns: { need: 'To read', bar: 'Of 400 lines', asked: 'Requested from', quiet: 'Quiet', author: 'Author' },
+  nothingFlagged: 'Nothing flagged',
+  noRule: 'No rule matched',
+  asked: { you: 'You', team: 'Nobody has started', started: 'Has started', nobody: 'Nobody', unknown: 'Not reported' },
+  who: { all: 'Anyone', you: 'You', team: 'A team', other: 'With someone else' },
+  repositories: 'Repositories',
+  holdUp: (repository: string, number: number, others: number): string => `${repository} is stuck behind #${number}. ${others} more pull ${others === 1 ? 'request is' : 'requests are'} built on it.`,
+  info: { mine: 'Approved by you, waiting to merge', mineShort: 'approved by you', others: 'Waiting on someone else', othersShort: 'waiting on someone else' },
+  weekends: 'Weekends don’t count.',
   empty: { urgent: 'Nothing is urgent right now.', quick: 'No pull request qualifies right now.', important: 'Nothing is waiting for your judgement.', info: 'Nothing here.' },
   arrange: 'Arrange by',
   byPriority: 'Priority',
@@ -107,11 +118,10 @@ export const TRIAGE_LABELS = {
 
 /** The quick approvals lane (specs/010-quick-approvals): candidates for reduced review, never a verdict. */
 export const QUICK_LABELS = {
-  note: (platformName: string): string => `Candidates for reduced review. Each Approve posts your approval of the listed commit on ${platformName}.`,
+  note: 'No must or should files, checks passed. Open any that no rule matched before approving.',
   reading: 'Reading the files, checks and threads of the open pull requests…',
   failed: (repositories: readonly string[]): string => `Could not read the files, checks and threads of ${repositories.join(', ')}, so none of its pull requests is listed here.`,
-  mustOpen: 'Open it first, then approve.',
-  clear: 'Clear finished rows',
+  clear: (n: number): string => `Clear ${n} approved`,
   approveOn: (number: number, title: string, platformName: string): string => `Approve #${number} ${title} on ${platformName}`,
   withdrawOn: (number: number, platformName: string): string => `Withdraw your approval of #${number} on ${platformName}`,
 } as const;
@@ -150,18 +160,20 @@ export const EXPANDED_LABELS = {
 /** What a path rule found, in a few words. A rule not listed shows its own id. */
 const QUICK_RULES: Readonly<Record<string, string>> = {
   'R-LOCKFILE': 'lockfile',
-  'R-GENERATED': 'generated',
-  'R-COMMENT-ONLY': 'comments or whitespace only',
-  'R-RENAME-ONLY': 'renamed only',
-  'R-TEST': 'test',
+  'R-GENERATED': 'generated files',
+  'R-COMMENT-ONLY': 'comments or whitespace',
+  'R-RENAME-ONLY': 'renames',
+  'R-TEST': 'tests',
 };
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /** Why a pull request is in the lane: what the rules found, then what the platform reported. */
 export function quickReason(facts: PullFacts): string {
-  const found = facts.rules.map((r) => `${QUICK_RULES[r.id] ?? r.id} (${r.files})`);
-  const unmatched = facts.unmatched === 0 ? '' : ` No rule matched ${count(facts.unmatched, 'file', 'files')}.`;
-  return `${count(facts.files, 'file', 'files')}, +${facts.linesAdded} −${facts.linesRemoved}${found.length === 0 ? '' : `: ${found.join(', ')}`}.${unmatched} Checks passed, no open threads.`;
+  const kinds = facts.rules.map((r) => QUICK_RULES[r.id] ?? r.id);
+  const found = kinds.length === 0 ? '' : kinds.length === 1 ? kinds[0]! : `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}`;
+  const named = found === '' ? '' : `${found[0]!.toUpperCase()}${found.slice(1)}${facts.unmatched === 0 ? ' only' : ''}. `;
+  const unmatched = facts.unmatched === 0 ? '' : `No rule matched ${facts.unmatched === facts.files && facts.files === 1 ? 'its one file' : count(facts.unmatched, 'file', 'files')}. `;
+  return `${named}${unmatched}Checks passed, no open threads.`;
 }
 
 /** The rule for a pull request the reviewer already approved: their own decision, never a verdict of this tool. */

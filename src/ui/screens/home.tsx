@@ -3,10 +3,12 @@
 // repository loads and fails on its own; filters work over the loaded rows only, and the filter and
 // scroll position come back when the reviewer returns here.
 
+import { createPortal } from 'preact/compat';
+import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { PullFacts, PullGroup, PullSummary, SessionSummary, Workspace } from '../../contracts/http.ts';
 import { approvePull, createSession, getConfig, getPlatforms, getWorkspace, listCachedPullGroups, listPullFacts, listPullGroups, listSessions, postReviewAction } from '../api.ts';
-import { CircleCheck, Clock, ExternalLink, Play, StepForward } from 'lucide-preact';
+import { CircleCheck, Clock, ExternalLink, Play, Search, StepForward } from 'lucide-preact';
 import { failureOf, type ActionFailure } from '../components/action-notice.tsx';
 import { AsyncRegion } from '../components/async-region.tsx';
 import { IconButton } from '../components/icon-button.tsx';
@@ -15,17 +17,18 @@ import { PullReview } from '../components/pull-review.tsx';
 import { toggleId, TriageList } from '../components/triage-list.tsx';
 import type { Decided } from '../components/decision-panel.tsx';
 import { sameCommit } from '../../core/commits.ts';
-import { ACTION_LABELS, DASHBOARD_LABELS, PR_FLAG_LABELS, TRIAGE_LABELS, homeEmptyState, openOnPlatform } from '../labels.ts';
+import { ACTION_LABELS, DASHBOARD_LABELS, PR_FLAG_LABELS, QUEUE_SUMMARY_LABELS, TRIAGE_LABELS, homeEmptyState, openOnPlatform } from '../labels.ts';
 import { groupId, groupPullsByIssue } from '../state/issue-groups.ts';
 import { ageDays, isStale, STALE_DAYS } from '../state/pull-buckets.ts';
-import { pullKey } from '../state/review-queue.ts';
-import { buildTriage, type HeldRow, type TriageRow } from '../state/triage.ts';
+import { buildQueue, pullKey } from '../state/review-queue.ts';
+import { buildTriage, holdUp, type HeldRow, type TriageRow, type WhoFilter } from '../state/triage.ts';
 import { readDashboard, writeDashboard } from '../state/view-state.ts';
 
 const open = (sessionId: string): void => {
   location.hash = `#/sessions/${encodeURIComponent(sessionId)}`;
 };
 
+const lastPart = (repository: string): string => repository.slice(repository.lastIndexOf('/') + 1);
 const reasonOf = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
 
 /** Newest first, then repository, then number, so the order is stable (FR-052). */
@@ -102,16 +105,21 @@ export function HomeScreen() {
   const [collapsedLanes, setCollapsedLanes] = useState<string[]>(saved.current.collapsedLanes);
   const [arrange, setArrange] = useState(saved.current.arrange);
   const [expandedTiers, setExpandedTiers] = useState<string[]>(saved.current.expandedTiers);
+  const [who, setWho] = useState<WhoFilter>(saved.current.who);
+  const [sessionsOpen, setSessionsOpen] = useState(saved.current.sessionsOpen);
+  /** When the list on screen was read. */
+  const [readAt, setReadAt] = useState<number | null>(null);
   const [platformNames, setPlatformNames] = useState<Record<string, string>>({});
   /** By repository: absent while not asked for yet, null when they could not be read. */
   const [facts, setFacts] = useState<Record<string, PullFacts[] | null>>({});
   const [readingFacts, setReadingFacts] = useState(false);
   const [quickBusy, setQuickBusy] = useState<ReadonlySet<string>>(new Set());
   const [quickFailures, setQuickFailures] = useState<ReadonlyMap<string, ActionFailure>>(new Map());
-  const [quickKept, setQuickKept] = useState<ReadonlySet<string>>(new Set());
+  const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
   /** The open row, as it was placed when it was opened. */
   const [held, setHeld] = useState<HeldRow | null>(null);
   const factsRun = useRef(0);
+  const filterBox = useRef<HTMLInputElement>(null);
   const now = useRef(Date.now()).current;
   const restored = useRef(false);
 
@@ -176,6 +184,7 @@ export function HomeScreen() {
               if (cancelled) return;
               fresh = true;
               setGroups(found);
+              setReadAt(Date.now());
               setRefreshing(false);
               void loadFacts(found.filter((g) => g.status === 'loaded' && g.pulls.length > 0).map((g) => g.repository));
             },
@@ -232,6 +241,15 @@ export function HomeScreen() {
     }
   }, [groups]);
   useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || (e.target instanceof HTMLElement && e.target.matches('input, textarea, select'))) return;
+      e.preventDefault();
+      filterBox.current?.focus();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+  useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The last position seen while Home was showing: leaving the page shrinks it, so it is never read at unmount.
     let last = saved.current.scroll;
@@ -281,11 +299,11 @@ export function HomeScreen() {
 
   const changePull = (pr: PullSummary, change: (p: PullSummary) => PullSummary): void =>
     setGroups((current) => (current ?? []).map((g) => (g.repository === pr.repository ? { ...g, pulls: g.pulls.map((p) => (p.number === pr.number ? change(p) : p)) } : g)));
-  /** Puts the reviewer's recorded decision on the row. `keep`: it stays in the quick lane until cleared. */
+  /** Puts the reviewer's recorded decision on the row. `keep`: it stays where it was until cleared. */
   const applyDecision = (pr: PullSummary, change: Partial<PullSummary>, keep: boolean): void => {
     const key = pullKey(pr.repository, pr.number);
     changePull(pr, ({ approvedByMe: _approved, changesRequestedByMe: _changes, decisionCommit: _commit, ...rest }) => ({ ...rest, ...change }));
-    setQuickKept((s) => {
+    setKept((s) => {
       const next = new Set(s);
       if (keep) next.add(key);
       else next.delete(key);
@@ -298,19 +316,29 @@ export function HomeScreen() {
     reloadSessions();
   };
   /** The server takes a decision only on the current head, so its commit is news to a list read before a push. */
-  const onDecided = (row: TriageRow, decided: Decided): void =>
+  const onDecided = (row: TriageRow, decided: Decided): void => {
     applyDecision(
       row.pull,
       decided.kind === 'withdrawn' ? {} : { ...(decided.kind === 'approved' ? { approvedByMe: true } : { changesRequestedByMe: true }), decisionCommit: decided.commit, ...(sameCommit(row.pull.headCommit ?? '', decided.commit) ? {} : { headCommit: decided.commit }) },
-      row.tier === 'quick' && decided.kind === 'approved',
+      row.tier !== 'info' && decided.kind === 'approved',
     );
+    // Finished here: the row closes, stays where it is and says so.
+    if (decided.kind !== 'withdrawn' && row.tier !== 'info') close(row.pull);
+  };
   const openKey = held === null ? null : pullKey(held.row.pull.repository, held.row.pull.number);
-  /** Closing lets the row move; focus follows it, or goes to the list when it is out of sight. */
   const toggleRow = (row: TriageRow): void => {
-    const isOpen = openKey === pullKey(row.pull.repository, row.pull.number);
-    setHeld(isOpen ? null : { row, index: triage?.tiers.find((t) => t.id === row.tier)?.rows.indexOf(row) ?? 0 });
+    if (openKey === pullKey(row.pull.repository, row.pull.number)) return close(row.pull);
+    setHeld({ row, index: triage.tiers.find((t) => t.id === row.tier)?.rows.indexOf(row) ?? 0 });
+    focusRow(row.pull);
+  };
+  /** Closing lets the row move; focus follows it, or goes to the list when it is out of sight. */
+  function close(pull: PullSummary): void {
+    setHeld(null);
+    focusRow(pull);
+  }
+  function focusRow(pull: PullSummary): void {
     setTimeout(() => {
-      const button = document.getElementById(toggleId(row.pull)) ?? document.getElementById('home-pulls');
+      const button = document.getElementById(toggleId(pull)) ?? document.getElementById('home-pulls');
       button?.focus();
       button?.scrollIntoView({ block: 'nearest' });
     }, 0);
@@ -346,8 +374,11 @@ export function HomeScreen() {
     setText(value);
     writeDashboard({ text: value });
   };
-  const setRepositoryFilter = (value: string): void => {
-    const next = value === '' ? null : value;
+  const setWhoFilter = (value: WhoFilter): void => {
+    setWho(value);
+    writeDashboard({ who: value });
+  };
+  const setRepositoryFilter = (next: string | null): void => {
     setRepository(next);
     writeDashboard({ repository: next });
   };
@@ -358,18 +389,12 @@ export function HomeScreen() {
   const clearFilters = (): void => {
     setText('');
     setRepository(null);
-    writeDashboard({ text: '', repository: null });
+    setWho('all');
+    writeDashboard({ text: '', repository: null, who: 'all' });
   };
 
   const baseFolder = workspace.state === 'loaded' ? workspace.value.baseFolder : '';
   const all = groups === null ? [] : mergePulls(groups);
-  const needle = text.trim().toLowerCase();
-  const wanted = (pr: PullSummary): boolean => (repository === null || pr.repository === repository) && (needle === '' || matches(pr, needle));
-  const matched = all.filter(wanted);
-  const byPriority = arrange === 'priority';
-  const rows = hideApproved && !byPriority ? matched.filter((pr) => pr.approvedByMe !== true) : matched;
-  const approvedHidden = matched.length - rows.length;
-  const issueGroups = groupPullsByIssue(rows, projectKeys);
   const failedGroups = (groups ?? []).filter((g) => g.status === 'failed');
   const skipped = workspace.state === 'loaded' ? workspace.value.skipped.length : 0;
   // Merged or closed pull requests are finished: they drop off the list.
@@ -377,31 +402,142 @@ export function HomeScreen() {
   const factsByKey = new Map(Object.entries(facts).flatMap(([repo, list]) => (list ?? []).map((f) => [pullKey(repo, f.number), f] as const)));
   // Two platforms can both have an acme/widgets #1, and sessions of the one used before are kept.
   const platformSessions = workspace.state === 'loaded' ? sessionList.filter((s) => s.platform === workspace.value.platform) : [];
-  const triage = byPriority ? buildTriage(all, platformSessions, now, { facts: factsByKey, kept: quickKept, held }) : null;
+  const triage = buildTriage(all, platformSessions, now, { facts: factsByKey, kept, held });
+  const placed = triage.tiers.flatMap((t) => t.rows);
+  const isDone = (r: TriageRow): boolean => kept.has(pullKey(r.pull.repository, r.pull.number));
+  /** Review work: not for information, and not finished here. */
+  const work = placed.filter((r) => r.tier !== 'info' && !isDone(r));
+  const needle = text.trim().toLowerCase();
+  const inView = (pr: PullSummary): boolean => (repository === null || pr.repository === repository) && (needle === '' || matches(pr, needle));
+  const askedOf = new Map(placed.map((r) => [r.pull, r.asked.who]));
+  // A platform that does not say who was asked leaves nothing to choose between.
+  const whoKnown = all.some((pr) => pr.requestedFrom !== undefined);
+  const whoNow = whoKnown ? who : 'all';
+  const wanted = (pr: PullSummary): boolean => inView(pr) && (whoNow === 'all' || askedOf.get(pr) === whoNow);
+  const matched = all.filter(wanted);
+  const byPriority = arrange === 'priority';
+  const rows = hideApproved && !byPriority ? matched.filter((pr) => pr.approvedByMe !== true) : matched;
+  const approvedHidden = matched.length - rows.length;
+  const issueGroups = byPriority ? [] : groupPullsByIssue(rows, projectKeys);
+  const counted = placed.filter((r) => wanted(r.pull) && !isDone(r));
+  const inTier = (id: TriageRow['tier']): TriageRow[] => counted.filter((r) => r.tier === id);
+  /** One that someone else has started is urgent, but it does not need this reviewer. */
+  const needYou = inTier('urgent').filter((r) => r.asked.reviewing !== true).length;
+  const names = new Map<string, number>();
+  for (const g of groups ?? []) names.set(lastPart(g.repository), (names.get(lastPart(g.repository)) ?? 0) + 1);
+  const repositoryName = (repo: string): string => (names.get(lastPart(repo)) === 1 ? lastPart(repo) : repo);
+  const strip = (groups ?? []).filter((g) => g.status === 'loaded').map((g) => ({ id: g.repository, total: g.pulls.length, todo: work.filter((r) => r.pull.repository === g.repository).length })).sort((a, b) => b.todo - a.todo || a.id.localeCompare(b.id));
+  const stuck = holdUp(work);
   const platformName = (platform: string): string => platformNames[platform] ?? platform;
   const pullPlatformName = workspace.state === 'loaded' ? platformName(workspace.value.platform) : 'the platform';
   const pullPlatformLabel = openOnPlatform(pullPlatformName);
+  const queue = buildQueue(sessionList, all, now);
+  // A failed or unlisted session is never behind a closed line.
+  const showSessions = sessionsOpen || !byPriority || sessions.state === 'failed' || all.length === 0;
+  const loaded = groups !== null && groups.length > 0;
 
   return (
-    <div class="stack dashboard">
-      <h1 class="page-header">Home</h1>
-
-      <section class="panel stack" aria-labelledby="home-pulls">
-        <h2 id="home-pulls" tabIndex={-1}>{DASHBOARD_LABELS.openPullRequests}</h2>
-        {refreshing && (
-          <p class="muted" role="status" data-testid="pulls-refreshing">{DASHBOARD_LABELS.refreshing}</p>
+    <div class="home">
+      <HeaderSlot>
+        <label class="header-filter">
+          <Search size={14} aria-hidden="true" focusable="false" />
+          <input ref={filterBox} type="search" data-testid="dashboard-filter" aria-label="Filter pull requests" placeholder="Filter by title, repository, author" value={text} maxLength={200} onInput={(e) => setTextFilter((e.currentTarget as HTMLInputElement).value)} />
+          <kbd aria-hidden="true">/</kbd>
+        </label>
+        <span class="spacer" />
+        {workspace.state === 'loaded' && (
+          <span class="muted" title={baseFolder} data-testid="home-status">
+            {`${pullPlatformName}, ${(groups ?? []).length} ${(groups ?? []).length === 1 ? 'repository' : 'repositories'}`}
+            {skipped > 0 && (
+              <>
+                {', '}
+                <a href="#/setup" data-testid="skipped-repositories">{`${skipped} ${skipped === 1 ? 'folder' : 'folders'} skipped`}</a>
+              </>
+            )}
+            {refreshing ? (
+              <span role="status" data-testid="pulls-refreshing">{`. ${DASHBOARD_LABELS.refreshing}`}</span>
+            ) : (
+              readAt !== null && <ReadAgo at={readAt} />
+            )}
+          </span>
         )}
+      </HeaderSlot>
+
+      <div class="home-headline">
+        <h1 id="home-pulls" tabIndex={-1}>{all.length === 0 ? DASHBOARD_LABELS.openPullRequests : TRIAGE_LABELS.headline(needYou)}</h1>
+        {all.length > 0 && <span class="home-subline" data-testid="triage-summary">{TRIAGE_LABELS.subline(inTier('quick').length, inTier('important').length, inTier('info').length)}</span>}
+        {all.length > 0 && (repository !== null || needle !== '' || whoNow !== 'all') && (
+          <button type="button" class="text-button" data-testid="dashboard-filter-clear" onClick={clearFilters}>
+            Clear filter
+          </button>
+        )}
+        <span class="spacer" />
+        {loaded && !byPriority && (
+          <label class="home-option">
+            <input type="checkbox" data-testid="dashboard-hide-approved" checked={hideApproved} onChange={(e) => setHideApprovedFilter((e.currentTarget as HTMLInputElement).checked)} />{' '}
+            {DASHBOARD_LABELS.hideApproved}
+          </label>
+        )}
+        {approvedHidden > 0 && (
+          <span class="muted" data-testid="dashboard-approved-hidden">{`${approvedHidden} hidden`}</span>
+        )}
+        {loaded && (
+          <label class="home-option">
+            {TRIAGE_LABELS.arrange}{' '}
+            <select
+              data-testid="dashboard-arrange"
+              value={arrange}
+              onChange={(e) => {
+                const next = (e.currentTarget as HTMLSelectElement).value === 'issue' ? 'issue' : 'priority';
+                setArrange(next);
+                writeDashboard({ arrange: next });
+              }}
+            >
+              <option value="priority">{TRIAGE_LABELS.byPriority}</option>
+              <option value="issue">{TRIAGE_LABELS.byIssue}</option>
+            </select>
+          </label>
+        )}
+      </div>
+
+      {all.length > 0 && (
+        <div class="home-filters">
+          {whoKnown && (
+            <div class="home-filter">
+              <span class="home-caption" id="home-who">{TRIAGE_LABELS.columns.asked}</span>
+              <div class="segments" role="group" aria-labelledby="home-who">
+                {(['all', 'you', 'team', 'other'] as const).filter((w) => w !== 'team' || all.some((pr) => (pr.requestedFrom?.teams.length ?? 0) > 0)).map((w) => (
+                  <button key={w} type="button" data-testid={`who-${w}`} aria-pressed={whoNow === w} onClick={() => setWhoFilter(w)}>
+                    <strong>{TRIAGE_LABELS.who[w]}</strong>
+                    {` ${work.filter((r) => w === 'all' || r.asked.who === w).length}`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <section class="home-filter home-repositories" aria-label={TRIAGE_LABELS.repositories}>
+            <span class="home-caption" data-testid="hold-up">
+              {stuck === undefined ? TRIAGE_LABELS.repositories : TRIAGE_LABELS.holdUp(repositoryName(stuck.pull.repository), stuck.pull.number, stuck.builtOn.length)}
+            </span>
+            <div class="repository-strip">
+              {strip.map((r) => (
+                <button key={r.id} type="button" data-testid={`repository-${r.id}`} aria-pressed={repository === r.id} aria-label={`${r.id}, ${r.todo} of ${r.total} to review. Filter the list.`} title={r.id} onClick={() => setRepositoryFilter(repository === r.id ? null : r.id)}>
+                  <strong>{repositoryName(r.id)}</strong>
+                  <span>{`${r.todo} of ${r.total} to review`}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      <div class="home-list">
         {refreshFailed && (
           <p class="muted" data-testid="pulls-refresh-failed">{DASHBOARD_LABELS.refreshFailed}</p>
         )}
         {error !== null && (
           <p class="error" role="alert">
             {error}
-          </p>
-        )}
-        {skipped > 0 && (
-          <p class="muted">
-            <a href="#/setup" data-testid="skipped-repositories">{`${skipped} ${skipped === 1 ? 'folder was' : 'folders were'} skipped`}</a>
           </p>
         )}
         {workspace.state === 'failed' && (
@@ -429,64 +565,18 @@ export function HomeScreen() {
             />
           </div>
         ))}
-        {groups !== null && groups.length > 0 && (
-          <div class="dashboard-filters" role="search">
-            <label>
-              Filter
-              <input type="search" data-testid="dashboard-filter" value={text} maxLength={200} onInput={(e) => setTextFilter((e.currentTarget as HTMLInputElement).value)} />
-            </label>{' '}
-            <label>
-              Repository
-              <select data-testid="dashboard-repository-filter" value={repository ?? ''} onChange={(e) => setRepositoryFilter((e.currentTarget as HTMLSelectElement).value)}>
-                <option value="">All repositories</option>
-                {groups.map((g) => (
-                  <option key={g.repository} value={g.repository}>
-                    {g.repository}
-                  </option>
-                ))}
-              </select>
-            </label>{' '}
-            <label>
-              {TRIAGE_LABELS.arrange}
-              <select
-                data-testid="dashboard-arrange"
-                value={arrange}
-                onChange={(e) => {
-                  const next = (e.currentTarget as HTMLSelectElement).value === 'issue' ? 'issue' : 'priority';
-                  setArrange(next);
-                  writeDashboard({ arrange: next });
-                }}
-              >
-                <option value="priority">{TRIAGE_LABELS.byPriority}</option>
-                <option value="issue">{TRIAGE_LABELS.byIssue}</option>
-              </select>
-            </label>{' '}
-            {!byPriority && (
-              <label>
-                <input type="checkbox" data-testid="dashboard-hide-approved" checked={hideApproved} onChange={(e) => setHideApprovedFilter((e.currentTarget as HTMLInputElement).checked)} />{' '}
-                {DASHBOARD_LABELS.hideApproved}
-              </label>
-            )}
-            {approvedHidden > 0 && (
-              <span class="muted" data-testid="dashboard-approved-hidden">{` ${approvedHidden} hidden`}</span>
-            )}
-          </div>
-        )}
         {groups !== null && groups.length > 0 && all.length === 0 && failedGroups.length < groups.length && (
           <p data-testid="dashboard-empty">{homeEmptyState(baseFolder)}</p>
         )}
         {all.length > 0 && rows.length === 0 && (
           <p data-testid="dashboard-filter-empty">
-            No pull requests match the filter.{' '}
-            <button type="button" class="button" data-testid="dashboard-filter-clear" onClick={clearFilters}>
-              Clear filters
-            </button>
+            No pull requests match the filter.
           </p>
         )}
         {(groups ?? []).filter((g) => g.approvalsNote !== undefined).map((g) => (
           <p key={g.repository} class="muted" data-testid={`approvals-note-${g.repository}`}>{`${g.repository}: ${g.approvalsNote}`}</p>
         ))}
-        {triage !== null && (rows.length > 0 || held !== null) && (
+        {byPriority && (rows.length > 0 || held !== null) && (
           <TriageList
             triage={triage}
             lane={{
@@ -495,12 +585,14 @@ export function HomeScreen() {
               failed: Object.entries(facts).filter(([, list]) => list === null).map(([repo]) => repo),
               busy: quickBusy,
               failures: quickFailures,
-              kept: quickKept,
+              kept,
               onApprove: (p) => void approve(p),
               onWithdraw: (p) => void withdraw(p),
-              onClear: () => setQuickKept(new Set()),
+              onClear: (done) => setKept((s) => new Set([...s].filter((k) => !done.some((p) => pullKey(p.repository, p.number) === k)))),
             }}
-            filter={repository === null && needle === '' ? null : wanted}
+            filter={repository === null && needle === '' && whoNow === 'all' ? null : wanted}
+            showAll={repository !== null || needle !== ''}
+            repositoryName={repositoryName}
             tiersOpen={expandedTiers}
             onTiersOpenChange={(next) => {
               setExpandedTiers(next);
@@ -538,10 +630,29 @@ export function HomeScreen() {
             </details>
           );
         })}
-      </section>
+      </div>
 
-      <section class="panel stack" aria-labelledby="home-sessions">
-        <h2 id="home-sessions">{DASHBOARD_LABELS.yourReviewSessions}</h2>
+      <section class="triage-info" aria-labelledby="home-sessions">
+        <div class="triage-info-head">
+          <h2 id="home-sessions">{sessions.state === 'loaded' ? `${DASHBOARD_LABELS.yourReviewSessions} (${sessionList.length})` : DASHBOARD_LABELS.yourReviewSessions}</h2>
+          <span class="triage-digest">{queue.lanes.filter((l) => l.rows.length > 0).map((l) => `${l.rows.length} ${QUEUE_SUMMARY_LABELS[l.id]}`).join(', ')}</span>
+          {byPriority && all.length > 0 && sessions.state !== 'failed' && (
+            <button
+              type="button"
+              class="text-button"
+              data-testid="sessions-toggle"
+              aria-expanded={sessionsOpen}
+              aria-label={`${sessionsOpen ? 'Hide' : 'Show'} ${DASHBOARD_LABELS.yourReviewSessions}`}
+              onClick={() => {
+                setSessionsOpen(!sessionsOpen);
+                writeDashboard({ sessionsOpen: !sessionsOpen });
+              }}
+            >
+              {sessionsOpen ? 'Hide' : 'Show'}
+            </button>
+          )}
+        </div>
+        {showSessions && (
         <AsyncRegion
           region="sessions"
           label="your review sessions"
@@ -565,9 +676,27 @@ export function HomeScreen() {
             }}
           />
         </AsyncRegion>
+        )}
       </section>
     </div>
   );
+}
+
+/** Puts Home's filter and status in the app header, which is drawn first. */
+function HeaderSlot(props: { children: ComponentChildren }) {
+  const slot = document.getElementById('header-slot');
+  return slot === null ? <div class="header-slot">{props.children}</div> : createPortal(<>{props.children}</>, slot);
+}
+
+/** ", updated 2 min ago", kept current while Home is open. */
+function ReadAgo(props: { at: number }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => tick((n) => n + 1), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const minutes = Math.floor((Date.now() - props.at) / 60_000);
+  return <>{minutes < 1 ? ', updated just now' : `, updated ${minutes} min ago`}</>;
 }
 
 const listPullGroup = (repo: string): Promise<PullGroup> => listPullGroups(repo);

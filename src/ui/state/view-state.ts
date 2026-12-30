@@ -53,6 +53,10 @@ export type DashboardViewState = {
   arrange: 'priority' | 'issue';
   /** Priority tiers the reviewer has opened past their first rows. */
   expandedTiers: string[];
+  /** Whose reviews are shown. */
+  who: 'all' | 'you' | 'team' | 'other';
+  /** Whether the reviewer's own sessions are open below the list. */
+  sessionsOpen: boolean;
 };
 
 const CATEGORIES: readonly Category[] = ['what', 'why', 'how', 'whatif', 'risk', 'requirement'];
@@ -210,7 +214,7 @@ export function clearSession(id: string): void {
 }
 
 function parseDashboard(x: unknown): DashboardViewState {
-  const d: DashboardViewState = { text: '', repository: null, scroll: 0, collapsedGroups: [], hideApproved: true, collapsedLanes: ['approved'], arrange: 'priority', expandedTiers: [] };
+  const d: DashboardViewState = { text: '', repository: null, scroll: 0, collapsedGroups: [], hideApproved: true, collapsedLanes: ['approved'], arrange: 'priority', expandedTiers: [], who: 'all', sessionsOpen: false };
   if (!isObj(x) || x.v !== 1) return d;
   return {
     text: isStr(x.text) ? x.text.trim().slice(0, DASHBOARD_TEXT_MAX) : d.text,
@@ -221,6 +225,8 @@ function parseDashboard(x: unknown): DashboardViewState {
     collapsedLanes: Array.isArray(x.collapsedLanes) ? [...new Set(x.collapsedLanes.filter(isStr))].slice(0, COLLAPSED_LANES_MAX) : d.collapsedLanes,
     arrange: x.arrange === 'issue' ? 'issue' : 'priority',
     expandedTiers: Array.isArray(x.expandedTiers) ? [...new Set(x.expandedTiers.filter(isStr))].slice(0, COLLAPSED_LANES_MAX) : [],
+    who: (['you', 'team', 'other'] as const).find((w) => w === x.who) ?? 'all',
+    sessionsOpen: x.sessionsOpen === true,
   };
 }
 
@@ -244,5 +250,7 @@ function pick(p: Partial<DashboardViewState>): Partial<DashboardViewState> {
   if ('collapsedLanes' in p) o.collapsedLanes = p.collapsedLanes;
   if ('arrange' in p) o.arrange = p.arrange;
   if ('expandedTiers' in p) o.expandedTiers = p.expandedTiers;
+  if ('who' in p) o.who = p.who;
+  if ('sessionsOpen' in p) o.sessionsOpen = p.sessionsOpen;
   return o;
 }
