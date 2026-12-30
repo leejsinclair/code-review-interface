@@ -105,3 +105,26 @@ test('a risky change, an unknown repository, a foreign origin and an unknown fie
   assert.equal((await b.client.post('/api/pulls/approve', body(), { origin: 'http://evil.example' })).status, 403);
   assert.equal(writes.length, 0);
 });
+
+test('a sign-in without write access is refused by name, starts nothing, and works once write access is given', async (t) => {
+  const { b, approve, writes, sessions, listed } = await bench(t);
+  assert.equal((await b.client.put('/api/signins/github', { secret: 'read-token' })).status, 200);
+  const refused = await approve();
+  assert.equal(refused.status, 403, refused.text);
+  assert.equal((refused.json as Json).error.code, 'write_access_required');
+  assert.equal((refused.json as Json).error.platform, 'github');
+  assert.match((refused.json as Json).error.message, /write access.*Nothing was posted/);
+  assert.equal(writes.length, 0);
+  assert.deepEqual(await sessions(), []);
+
+  // The same refusal on an open session leaves no record of a write.
+  const { sessionId } = await b.startSession(2);
+  const action = { action: { kind: 'approve' }, expectedHead: listed.headCommit, requestId: randomUUID() };
+  const onSession = await b.client.post(`/api/sessions/${sessionId}/review-actions`, action);
+  assert.equal((onSession.json as Json).error.code, 'write_access_required');
+  assert.deepEqual(b.store.listWriteRecords(sessionId), []);
+
+  assert.equal((await b.client.put('/api/signins/github', { secret: 'write-token', scope: 'write' })).status, 200);
+  assert.equal((await approve()).status, 200);
+  assert.equal(writes.length, 1);
+});

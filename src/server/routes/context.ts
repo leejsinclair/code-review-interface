@@ -40,6 +40,7 @@ import type { Git } from '../../repo/git.ts';
 import { createRepositoryManager } from '../../repo/manager.ts';
 import type { ReviewStore } from '../../store/review-store.ts';
 import type { EventHub } from '../events.ts';
+import { requireWriteAccess } from '../reviewer.ts';
 import { mapped as mappedAction } from './review-actions.ts';
 import {
   defineRoutes,
@@ -321,6 +322,7 @@ export function createContextRoutes(deps: ContextRouteDeps): RouteModule<Views> 
       if (check(inForce(existing)).mustOpen && existing?.latestHeadCommit !== pr.headCommit) {
         throw new HttpError('conflict', 'No rule matched some of its files. Open it before approving. Nothing was posted.');
       }
+      await requireWriteAccess(deps.credentials, platform);
       let sessionId = existing?.sessionId;
       if (sessionId === undefined) {
         // The record of the approval belongs to a session, which stores the files as approved.

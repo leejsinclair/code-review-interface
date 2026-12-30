@@ -29,12 +29,13 @@ export async function captureTo(file: string, view: DemoView, page: Page): Promi
     const ready = page.locator(view.ready).first();
     await ready.waitFor({ state: 'visible', timeout: READY_MS });
     // Best effort: let other panels finish loading, so a rerun shows the same settled page.
-    await page.waitForFunction(() => !/Loading|assessment in progress/.test(document.body.innerText), undefined, { timeout: READY_MS }).catch(() => undefined);
+    await page.waitForFunction(() => !/Loading|assessment in progress|Reading the files/.test(document.body.innerText), undefined, { timeout: READY_MS }).catch(() => undefined);
     // Scroll only when the view's subject starts below the fold, so a top-of-page view keeps its header.
     await ready.evaluate((el) => {
       if (el.getBoundingClientRect().top > window.innerHeight - 100) el.scrollIntoView({ block: 'start' });
     });
-    await page.screenshot({ path: tmp, type: 'png' });
+    if (view.clip === undefined) await page.screenshot({ path: tmp, type: 'png' });
+    else await page.locator(view.clip).first().screenshot({ path: tmp, type: 'png' });
     await rename(tmp, file);
     return { ok: true };
   } catch (error) {
@@ -91,21 +92,22 @@ async function main(): Promise<boolean> {
     hooks.after(() => rm(home, { recursive: true, force: true }));
     await cloneDemo(admin.baseUrl, pat.token, base, home);
 
-    // The merge requests' iids, and the newest one's creation plus an hour as the page clock (R9).
+    // The merge requests' iids, and the oldest one's creation plus an hour as the page clock (R9): a later merge request
+    // added to an existing demo then does not make the others look quiet, and so Urgent.
     const iids = new Map<string, number>();
-    let newest = 0;
+    let oldest = Infinity;
     for (const p of projects) {
       const found = await admin.findProject(`${DEMO_GROUP}/${p.path}`);
       for (const m of p.mergeRequests) {
         const mr = found === null ? undefined : await admin.findMergeRequest(found.id, m.sourceBranch);
         if (mr === undefined) throw new Error(`${p.path}:${m.sourceBranch} is missing: run \`npm run gitlab:demo\` first`);
         iids.set(`${p.path}!${m.iid}`, mr.iid);
-        newest = Math.max(newest, Date.parse(mr.created_at));
+        oldest = Math.min(oldest, Date.parse(mr.created_at));
       }
     }
-    const now = new Date(newest + 3_600_000).toISOString();
+    const now = new Date(oldest + 3_600_000).toISOString();
 
-    const credential = { secret: pat.token as string, scheme: 'bearer' as const };
+    const credential = { secret: pat.token as string, scheme: 'bearer' as const, scope: 'write' as const };
     const b = await useBrowser(
       hooks,
       workbenchOptions(hooks, {
@@ -122,7 +124,7 @@ async function main(): Promise<boolean> {
 
     await mkdir(OUT, { recursive: true });
     const failed: string[] = [];
-    // The queue is captured last, so it shows the sessions the other views opened.
+    // Home is captured last, so it shows the sessions the other views opened.
     for (const view of [...views].sort((x, y) => Number(x.mergeRequest === undefined) - Number(y.mergeRequest === undefined))) {
       await b.bench.fake?.configure(view.ai);
       let sessionId = '';
@@ -139,6 +141,11 @@ async function main(): Promise<boolean> {
         const result = await captureTo(join(OUT, view.file), view, page);
         if (result.ok) console.log(`docs/screenshots/${view.file}`);
         else failed.push(`${view.name}: ${result.reason}`);
+        for (const selector of view.undo ?? []) {
+          const control = page.locator(selector).first();
+          await control.click({ timeout: READY_MS });
+          await control.waitFor({ state: 'detached', timeout: READY_MS });
+        }
       } finally {
         await page.context().close();
       }

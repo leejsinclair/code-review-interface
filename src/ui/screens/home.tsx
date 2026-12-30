@@ -519,7 +519,7 @@ export function HomeScreen() {
             : sessions.state === 'loading'
               ? { state: 'loading' as const }
               : sessionList.length === 0
-                ? { state: 'empty' as const, explanation: 'You have not started a review yet.', nextStep: 'Pick a pull request below.' }
+                ? { state: 'empty' as const, explanation: 'You have not started a review yet.', nextStep: 'Pick a pull request above.' }
                 : { state: 'loaded' as const })}
         >
           <SessionQueue

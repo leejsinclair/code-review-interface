@@ -23,6 +23,7 @@ export type SeedLine = { status: 'created' | 'exists'; kind: string; key: string
 export type DemoTarget = { admin: GitlabAdmin; group: string; userPrefix: string };
 
 const DEVELOPER = 30;
+const DEMO_CHECK = 'unit tests';
 
 /**
  * The checked target for seed and clean: a group of the form `prwb-demo/<name>` and a loopback GitLab, refused before
@@ -88,7 +89,7 @@ async function seedProject(admin: GitlabAdmin, as: (role: Role) => GitlabAdmin, 
     fullPath,
     await admin.ensure(
       () => admin.findProject(fullPath),
-      () => admin.call('POST', '/projects', { name: project.path, path: project.path, namespace_id: input.groupId, visibility: 'private', default_branch: 'main', description: project.description }),
+      () => admin.call('POST', '/projects', { name: project.path, path: project.path, namespace_id: input.groupId, visibility: 'private', default_branch: 'main', description: project.description, auto_devops_enabled: false }),
     ),
   );
   for (const user of input.users.values()) {
@@ -122,6 +123,14 @@ async function seedProject(admin: GitlabAdmin, as: (role: Role) => GitlabAdmin, 
       ),
       purpose,
     );
+
+    // The local GitLab has no runners, so a pipeline result is set as a commit status on the head.
+    if (m.checks !== undefined) {
+      const sha = (await admin.call('GET', `/projects/${p.id}/repository/branches/${encodeURIComponent(m.sourceBranch)}`)).commit.id as string;
+      const known = ((await admin.call('GET', `/projects/${p.id}/repository/commits/${sha}/statuses?all=true`)) as Json[]).some((s) => s.name === DEMO_CHECK);
+      if (!known) await admin.call('POST', `/projects/${p.id}/statuses/${sha}`, { state: m.checks, ref: m.sourceBranch, name: DEMO_CHECK });
+      report('status', `${fullPath}!${mr.iid}:${DEMO_CHECK}`, { status: known ? 'exists' : 'created', item: {} });
+    }
 
     const discussions: string[] = [];
     for (const note of m.notes ?? []) {

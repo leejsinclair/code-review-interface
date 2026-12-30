@@ -30,6 +30,7 @@ export const BITBUCKET_CLOUD_DESCRIPTOR: AdapterDescriptor = {
     { name: 'account', label: 'Atlassian account email', secret: false },
     { name: 'secret', label: 'API token', secret: true },
   ],
+  writeAccess: 'a token that also has the write:pullrequest:bitbucket scope',
 };
 
 type Json = Record<string, unknown>;

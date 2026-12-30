@@ -29,6 +29,7 @@ export const GITHUB_DESCRIPTOR: AdapterDescriptor = {
   id: GITHUB_ID,
   displayName: 'GitHub',
   signInFields: [{ name: 'secret', label: 'Personal access token', secret: true }],
+  writeAccess: 'a fine-grained token with read and write access to pull requests, or a classic token with the repo scope',
 };
 
 type Json = Record<string, unknown>;

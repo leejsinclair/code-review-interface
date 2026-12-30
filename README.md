@@ -12,7 +12,13 @@ The screenshots come from a seeded demo on a local GitLab, with scripted AI text
 
 Home sorts the open pull requests in every clone under your base folder into three tiers. **Urgent** holds the ones that target a release, carry a security or compliance label, have another pull request stacked on them, or have had no activity for two working days. **Quick approvals**, between the two, lists small changes the path rules class no higher than Normal, with passing checks, no open thread and nobody requesting changes. Each needs its own click to approve, and one with a file no rule matched has to be opened first. **Important** is the rest of your review work, riskiest first. **Information only** holds drafts, your own pull requests and the ones waiting on their author or on a merge. Each row says why it is there, and you can arrange the list by issue instead. The reviews you have started are listed below, those with new commits first.
 
-![Home screen listing open merge requests from two demo repositories, grouped for review](docs/screenshots/review-queue.png)
+![Home screen with open merge requests in priority tiers: one lockfile change in Quick approvals with an Approve button, and the rest in Important with the reason each is there](docs/screenshots/review-queue.png)
+
+### Quick approvals
+
+Approving from the lane posts your approval of the listed commit. If the pull request has new commits, or a check, thread or change request now rules it out, nothing is posted and the row says why. An approved row keeps its place, with Withdraw beside it, until you clear it.
+
+![Quick approvals lane after approving a lockfile change, with the Approved badge, a Withdraw button and Clear finished rows](docs/screenshots/quick-approvals.png)
 
 ### Overview summary
 
@@ -99,6 +105,8 @@ Each platform has its own sign-in form. Credentials go to the operating system's
 | GitLab (repository) | A personal access token with the `read_api` scope, or `api` to comment and approve |
 | GitLab Issues | A personal access token with the `read_api` scope |
 
+Sign-in is for reading. The first time you comment or approve, the workbench asks in place for a token with write access and stores it instead of the first one. A token from a `.env` file counts as having write access.
+
 If a token expires or is revoked, the next call that needs it sends you back to the sign-in screen.
 
 ## Review focus
@@ -157,6 +165,8 @@ npm run gitlab:demo:clean   # remove the demo subgroup and the demo users, nothi
 ```
 
 `npm run screenshots` runs the workbench with its own temporary data folder, a stand-in keychain and a scripted AI provider, so your config is untouched and a rerun gives the same pictures. A view that does not reach its expected state is named, keeps its previous image, and fails the command.
+
+The local GitLab has no CI runners, so the seed sets the passing pipeline that Quick approvals needs as a commit status.
 
 ### UI dependencies for the Markdown preview
 

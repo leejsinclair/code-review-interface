@@ -7,7 +7,7 @@ import type { NetworkFetch } from '../adapters/read-only-http.ts';
 import { loadConfig } from '../config.ts';
 import type { CurrentUser } from '../contracts/source-control.ts';
 import { applyDecision, type PullCache } from '../core/pull-cache.ts';
-import { createReviewActions, type ReviewActions } from '../core/review-actions.ts';
+import { createReviewActions, ReviewActionError, type ReviewActions } from '../core/review-actions.ts';
 import type { CredentialStore } from '../credentials.ts';
 import type { ReviewStore } from '../store/review-store.ts';
 import { configPlatforms } from './routes/context.ts';
@@ -38,7 +38,13 @@ export function createReviewerLookup(deps: ReviewerLookupDeps): (sessionId: stri
 // Review actions (feature 005): one `ReviewActions` per session, built from the read adapter and the writer
 // registered for the session's platform. Kept per session so the in-flight lock and the request-id memory
 // survive between requests. The writer is built here and handed to nothing else (FR-006, VIII.3). Its
-// credential is the write-scope one: a sign-in without write access fails the write with `forbidden`.
+// credential is the write-scope one: a sign-in without write access is refused before anything is read or recorded.
+
+/** Throws `write_access_required` when the stored sign-in may only read. An unreadable keychain counts as no access. */
+export async function requireWriteAccess(credentials: CredentialStore, platform: string): Promise<void> {
+  if (await credentials.hasWriteScope(platform).catch(() => false)) return;
+  throw new ReviewActionError('write_access_required', 'This needs a sign-in with write access. Nothing was posted.', undefined, platform);
+}
 
 export type ReviewActionsLookupDeps = ReviewerLookupDeps & { pullCache?: PullCache };
 
@@ -64,6 +70,7 @@ export function createReviewActionsLookup(deps: ReviewActionsLookupDeps): (sessi
     const actions: ReviewActions = {
       ...inner,
       async perform(body) {
+        await requireWriteAccess(deps.credentials, platform);
         const result = await inner.perform(body);
         applyDecision(deps.pullCache, repo.id, session.pr.number, body.action.kind, body.expectedHead);
         return result;

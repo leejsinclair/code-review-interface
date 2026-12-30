@@ -22,7 +22,7 @@ export function demoUsers(prefix: string = DEMO_USER_PREFIX): DemoUser[] {
   }));
 }
 
-export type ScenarioId = 'critical-risk' | 'reduced-review' | 'spec-linked' | 'issue-linked' | 'discussion' | 'approved' | 'second-repo';
+export type ScenarioId = 'critical-risk' | 'reduced-review' | 'spec-linked' | 'issue-linked' | 'discussion' | 'approved' | 'quick-approval' | 'second-repo';
 export type DemoNote = { by: Role; body: string; path?: string; line?: number; replyTo?: number };
 export type DemoMergeRequest = {
   /** The iid GitLab gives it when the project's merge requests are created in this order. */
@@ -33,6 +33,8 @@ export type DemoMergeRequest = {
   files: Record<string, string>;
   notes?: DemoNote[];
   approvedBy?: Role;
+  /** The pipeline result, set as a commit status. */
+  checks?: 'success' | 'failed';
   scenario: ScenarioId;
 };
 export type DemoIssue = { title: string; description: string };
@@ -291,6 +293,15 @@ const storefront: DemoProject = {
       approvedBy: 'reviewer',
       scenario: 'approved',
     },
+    {
+      iid: 6,
+      sourceBranch: 'refresh-zod-lockfile',
+      title: 'Refresh the zod lockfile entry',
+      description: 'Lockfile only.',
+      files: { 'package-lock.json': LOCK('3.23.9') },
+      checks: 'success',
+      scenario: 'quick-approval',
+    },
   ],
 };
 
@@ -335,6 +346,7 @@ export const scenarios: readonly DemoScenario[] = [
   { id: 'issue-linked', project: 'storefront', sourceBranch: 'fix-cart-rounding', purpose: 'closes issue #1' },
   { id: 'discussion', project: 'storefront', sourceBranch: 'fix-cart-rounding', purpose: 'a line comment with a reply' },
   { id: 'approved', project: 'storefront', sourceBranch: 'tidy-readme-badges', purpose: 'already approved by the reviewer' },
+  { id: 'quick-approval', project: 'storefront', sourceBranch: 'refresh-zod-lockfile', purpose: 'a lockfile-only change with a passing pipeline: in the Quick approvals lane' },
   { id: 'second-repo', project: 'billing-api', sourceBranch: 'add-invoice-export', purpose: 'a second repository in the review queue' },
 ];
 
@@ -413,6 +425,10 @@ export type DemoView = {
   route: (sessionId: string) => string;
   actions?: readonly ({ fill: string; text: string } | { click: string })[];
   ready: string;
+  /** Captures this element instead of the window. */
+  clip?: string;
+  /** Clicked in order after the capture, to leave the demo as it was. */
+  undo?: readonly string[];
   ai: FakeConfig;
   alt: string;
 };
@@ -420,7 +436,19 @@ export type DemoView = {
 export const ASK_QUESTION = 'Is the session token compared in constant time?';
 
 export const views: readonly DemoView[] = [
-  { name: 'review-queue', file: 'review-queue.png', project: '', route: () => '#/', ready: '[data-testid="pr-list"]', ai: QUIET, alt: 'Home screen listing open merge requests from two demo repositories, grouped for review' },
+  { name: 'review-queue', file: 'review-queue.png', project: '', route: () => '#/', ready: '[data-testid="quick-approve"]', ai: QUIET, alt: 'Home screen with open merge requests in priority tiers: one lockfile change in Quick approvals with an Approve button, and the rest in Important with the reason each is there' },
+  {
+    name: 'quick-approvals',
+    file: 'quick-approvals.png',
+    project: '',
+    route: () => '#/',
+    actions: [{ click: '[data-testid="quick-approve"]' }],
+    ready: '[data-testid="quick-withdraw"]',
+    clip: '[data-testid="triage-tier-quick"]',
+    undo: ['[data-testid="quick-withdraw"]'],
+    ai: QUIET,
+    alt: 'Quick approvals lane after approving a lockfile change, with the Approved badge, a Withdraw button and Clear finished rows',
+  },
   { name: 'overview-summary', file: 'overview-summary.png', project: 'storefront', mergeRequest: 1, route: sessionRoute, ready: '[data-testid="pr-summary"] [data-testid="claim"]', ai: SESSION_AI, alt: 'Overview of a merge request with its AI summary, each claim labelled Evidence or Inference' },
   { name: 'review-focus', file: 'review-focus.png', project: 'storefront', mergeRequest: 1, route: sessionRoute, ready: '[data-testid="risk-list-critical"]', ai: SESSION_AI, alt: 'Review focus listing an authentication file and a migration as Critical, with a generated file as a reduced-review candidate' },
   { name: 'diff-risk', file: 'diff-risk.png', project: 'storefront', mergeRequest: 1, route: (id) => `#/sessions/${id}/diff?path=src%2Fauth%2Fsession.ts`, ready: '[data-testid="file-risk"]', ai: SESSION_AI, alt: 'Diff of the session token file with its Critical risk class and the rule that set it' },

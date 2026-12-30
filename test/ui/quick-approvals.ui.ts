@@ -144,3 +144,30 @@ test('the lane fits a narrow window and reads in dark mode', async (t) => {
   await assertNoPageScroll(page);
   await checkA11y(page);
 });
+
+test('without write access the row asks for it in place, and Approve works afterwards', async (t) => {
+  const { page, release } = await openQueue(t);
+  release();
+  await settled(page);
+  let allowed = false;
+  const sent: Record<string, unknown>[] = [];
+  await page.route('**/api/pulls/approve', (route) =>
+    allowed ? route.fallback() : route.fulfill({ status: 403, json: { error: { code: 'write_access_required', platform: 'github', message: 'This needs a sign-in with write access. Nothing was posted.' } } }));
+  await page.route('**/api/signins/github', (route) => {
+    sent.push(route.request().postDataJSON() as Record<string, unknown>);
+    allowed = true;
+    return route.fulfill({ json: { platform: 'github', state: 'signed-in', account: 'me' } });
+  });
+  await row(page, 8).locator('[data-testid="quick-approve"]').click();
+  assert.match((await row(page, 8).locator('[data-testid="quick-error"]').textContent()) ?? '', /write access/);
+  const form = row(page, 8).locator('[data-testid="write-access-form"]');
+  await form.waitFor();
+  await checkA11y(page);
+  await form.locator('input[type="password"]').fill('a-token');
+  await form.getByRole('button', { name: 'Allow write access' }).click();
+  await row(page, 8).locator('[data-testid="write-access-done"]').waitFor();
+  assert.deepEqual(sent, [{ secret: 'a-token', scope: 'write' }]);
+  assert.match(page.url(), /#\/$/, 'the reviewer stays on Home');
+  await row(page, 8).locator('[data-testid="quick-approve"]').click();
+  await row(page, 8).locator('[data-testid="pr-approved"]').waitFor();
+});

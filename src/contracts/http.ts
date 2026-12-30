@@ -36,6 +36,8 @@ export type ErrorCode =
   | 'invalid_body'
   | 'unauthorized'
   | 'forbidden'
+  /** The stored sign-in was not given write access; `platform` names it. The client asks for it in place. */
+  | 'write_access_required'
   | 'conflict'
   | 'in_flight'
   | 'rejected'
@@ -63,6 +65,7 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
   invalid_body: 400,
   unauthorized: 401,
   forbidden: 403,
+  write_access_required: 403,
   conflict: 409,
   in_flight: 409,
   rejected: 422,

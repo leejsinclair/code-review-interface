@@ -17,6 +17,7 @@ export const GITLAB_DESCRIPTOR: AdapterDescriptor = {
   id: GITLAB_ID,
   displayName: 'GitLab (self-managed)',
   signInFields: [{ name: 'secret', label: 'Personal access token', secret: true }],
+  writeAccess: 'a token with the api scope',
   needsBaseUrl: true,
 };
 

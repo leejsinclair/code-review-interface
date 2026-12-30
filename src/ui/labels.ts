@@ -241,6 +241,17 @@ export const BADGE_GLYPHS = {
   prStatus: '●',
 } as const;
 
+/** Signing in to read, and the write access a review action asks for on first use (constitution X.11). */
+export const SIGNIN_LABELS = {
+  state: { 'signed-in': 'Signed in', 'signed-out': 'Not signed in', expired: 'Sign-in expired: sign in again' },
+  why: 'You are asked to sign in because a platform refused a request or you have not signed in to it yet. Sign-in is read-only. You are asked for write access the first time you comment or approve.',
+  readNeeds: (platformName: string): string => `The workbench needs your ${platformName} sign-in to read pull requests and issues.`,
+  writeNeeds: (platformName: string, needs: string | undefined): string => `To post your own comments and decisions on ${platformName}, enter ${needs ?? 'a token with write access'}. It replaces the stored one.`,
+  signIn: 'Sign in',
+  allowWrite: 'Allow write access',
+  writeDone: 'Write access is on. Try again.',
+} as const;
+
 /** Review-action labels (feature 005, contracts/ui.md). Buttons name the action; "Reject" is never shown. */
 export const REVIEW_LABELS = {
   approve: 'Approve',

@@ -71,6 +71,8 @@ export type AdapterDescriptor = {
   id: PlatformId;
   displayName: string;
   signInFields: readonly SignInField[];
+  /** What a sign-in needs to post review actions, shown when write access is asked for; absent on a tracker. */
+  writeAccess?: string;
   /** True when the source-control platform needs a repository base address (FR-016). */
   needsBaseUrl?: boolean;
   /** Tracker settings fields Setup renders for this adapter; absent means none (R14). */

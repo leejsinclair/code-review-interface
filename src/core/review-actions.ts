@@ -23,6 +23,7 @@ export type ReviewActionErrorCode =
   | 'invalid_body'
   | 'unauthorized'
   | 'forbidden'
+  | 'write_access_required'
   | 'conflict'
   | 'in_flight'
   | 'rejected'
@@ -32,11 +33,14 @@ export type ReviewActionErrorCode =
 export class ReviewActionError extends Error {
   readonly code: ReviewActionErrorCode;
   readonly platformMessage?: string;
-  constructor(code: ReviewActionErrorCode, message: string, platformMessage?: string) {
+  /** Set when the reviewer has to sign in to this platform again. */
+  readonly platform?: string;
+  constructor(code: ReviewActionErrorCode, message: string, platformMessage?: string, platform?: string) {
     super(message);
     this.name = 'ReviewActionError';
     this.code = code;
     if (platformMessage !== undefined) this.platformMessage = platformMessage;
+    if (platform !== undefined) this.platform = platform;
   }
 }
 

@@ -243,3 +243,13 @@ test('VO-029 outside a scope nothing is kept', async () => {
   await read(READ_URL);
   assert.equal(gets(), 2);
 });
+
+test('X.11 a refusal raised before the network (no write access) keeps its own code and message', async () => {
+  const { write } = await setup(() => {
+    throw new AdapterError('forbidden', PLATFORM, 'needs a sign-in with write access');
+  });
+  const error = await rejection(write(OK_URL, { method: 'POST', body: '{}' }));
+  assert.ok(error instanceof AdapterError);
+  assert.equal(error.code, 'forbidden');
+  assert.match(error.message, /write access/);
+});

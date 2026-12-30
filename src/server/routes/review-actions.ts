@@ -102,7 +102,10 @@ export async function mapped<T>(work: () => Promise<T>): Promise<T> {
     return await work();
   } catch (error) {
     if (error instanceof ReviewActionError) {
-      throw new HttpError(error.code, error.message, error.platformMessage === undefined ? {} : { platformMessage: error.platformMessage });
+      throw new HttpError(error.code, error.message, {
+        ...(error.platform === undefined ? {} : { platform: error.platform }),
+        ...(error.platformMessage === undefined ? {} : { platformMessage: error.platformMessage }),
+      });
     }
     throw error;
   }
