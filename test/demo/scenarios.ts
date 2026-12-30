@@ -100,6 +100,23 @@ const SESSION = text(
   '}',
 );
 
+const SESSION_TEST = text(
+  "import assert from 'node:assert/strict';",
+  "import { test } from 'node:test';",
+  "import { createSession, userForToken } from '../../src/auth/session.ts';",
+  "import { memoryDb } from '../memory-db.ts';",
+  '',
+  "test('a new token finds its shopper', async () => {",
+  '  const db = memoryDb();',
+  "  const token = await createSession(db, 'u1');",
+  "  assert.equal(await userForToken(db, token), 'u1');",
+  '});',
+  '',
+  "test('an unknown token finds nobody', async () => {",
+  "  assert.equal(await userForToken(memoryDb(), 'x'), null);",
+  '});',
+);
+
 const MIGRATION = text(
   'CREATE TABLE sessions (',
   '  token      TEXT PRIMARY KEY,',
@@ -248,7 +265,7 @@ const storefront: DemoProject = {
       sourceBranch: 'add-session-tokens',
       title: 'Add session tokens and sessions table',
       description: 'Shoppers stay signed in for 30 days. Adds the sessions table, its generated row type, and an item count for the header badge.',
-      files: { 'src/auth/session.ts': SESSION, 'db/migrations/0007_create_sessions.sql': MIGRATION, 'src/cart/total.ts': TOTAL_ITEM_COUNT, 'src/generated/session-types.ts': SESSION_TYPES },
+      files: { 'src/auth/session.ts': SESSION, 'test/auth/session.test.ts': SESSION_TEST, 'db/migrations/0007_create_sessions.sql': MIGRATION, 'src/cart/total.ts': TOTAL_ITEM_COUNT, 'src/generated/session-types.ts': SESSION_TYPES },
       scenario: 'critical-risk',
     },
     {
@@ -435,8 +452,22 @@ export type DemoView = {
 
 export const ASK_QUESTION = 'Is the session token compared in constant time?';
 
+/** !1's row on Home, found by title because GitLab may have numbered it differently. */
+const SESSION_ROW = '[data-testid^="pr-item-"]:has-text("Add session tokens and sessions table")';
+
 export const views: readonly DemoView[] = [
   { name: 'review-queue', file: 'review-queue.png', project: '', route: () => '#/', ready: '[data-testid="quick-approve"]', ai: QUIET, alt: 'Home screen with open merge requests in priority tiers: one lockfile change in Quick approvals with an Approve button, and the rest in Important with the reason each is there' },
+  {
+    name: 'review-in-list',
+    file: 'review-in-list.png',
+    project: '',
+    route: () => '#/',
+    actions: [{ click: `${SESSION_ROW} [data-testid="open-review"]` }, { click: `${SESSION_ROW} [data-testid="reading-file-src/auth/session.ts"]` }],
+    ready: `${SESSION_ROW}:has([data-testid="matching-test"] table) [data-testid="decision-approve"]:enabled`,
+    clip: SESSION_ROW,
+    ai: SESSION_AI,
+    alt: 'A merge request open in its row on Home: its Critical files listed first, the session token diff with the matching test beside it, and the review decision below',
+  },
   {
     name: 'quick-approvals',
     file: 'quick-approvals.png',

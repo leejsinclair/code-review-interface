@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { COLOR_SCHEME, DEMO_GROUP, DEMO_USER_PREFIX, VIEWPORT, demoUsers, projects, scenarios, views, type DemoMergeRequest, type DemoView } from '../demo/scenarios.ts';
 
-const FEATURES = ['review-queue', 'quick-approvals', 'overview-summary', 'review-focus', 'diff-risk', 'ask-question', 'spec-alignment', 'comments', 'review-decision'];
+const FEATURES = ['review-queue', 'review-in-list', 'quick-approvals', 'overview-summary', 'review-focus', 'diff-risk', 'ask-question', 'spec-alignment', 'comments', 'review-decision'];
 
 const storefront = () => {
   const p = projects.find((x) => x.path === 'storefront');
@@ -17,7 +17,7 @@ const mr = (iid: number, project = 'storefront'): DemoMergeRequest => {
   return found;
 };
 
-test('nine views, one per headline feature, with unique kebab-case png files and alt text', () => {
+test('ten views, one per headline feature, with unique kebab-case png files and alt text', () => {
   assert.deepEqual(views.map((v) => v.name), FEATURES);
   const files = views.map((v) => v.file);
   assert.equal(new Set(files).size, files.length);
@@ -54,6 +54,10 @@ test('!1 holds an auth file, a migration, an ordinary file and a generated file'
   assert.ok(paths.some((p) => p.startsWith('db/migrations/')));
   assert.ok(paths.some((p) => p.startsWith('src/generated/')));
   assert.ok(paths.some((p) => !/^(src\/auth|db\/migrations|src\/generated)\//.test(p)), 'an ordinary file');
+});
+
+test('!1 changes the test named after its auth file, so the open row shows a matching test', () => {
+  assert.ok('src/auth/session.ts' in mr(1).files && 'test/auth/session.test.ts' in mr(1).files);
 });
 
 test('!2 holds only a lockfile and generated files', () => {

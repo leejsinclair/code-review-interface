@@ -122,11 +122,15 @@ function placeRow(pr: PullSummary, session: SessionSummary | undefined, stackedO
 
   const important: TriageReason[] = [];
   if (newCommits) important.push({ rule: 'T-NEW', text: 'New commits arrived since you last looked.' });
-  if (risk === 'critical' || risk === 'elevated') important.push({ rule: 'T-RISK', text: `It changes a file classed ${risk === 'critical' ? 'Critical' : 'Elevated'}.` });
+  if (risk === 'critical' || risk === 'elevated') important.push(riskReason(risk));
   else if (verdict !== undefined) important.push({ rule: 'T-NOT-QUICK', text: verdict.blocks.join(' ') });
-  if (important.length === 0) important.push({ rule: 'T-UNKNOWN', text: risk === undefined ? 'Its files are not classified yet.' : 'No other rule matched.' });
+  if (important.length === 0) important.push(risk === undefined ? { rule: 'T-UNKNOWN', text: UNCLASSIFIED } : riskReason(risk));
   return row('important', important);
 }
+
+const UNCLASSIFIED = 'Its files are not classified yet.';
+const riskReason = (risk: RiskClass): TriageReason =>
+  risk === 'critical' || risk === 'elevated' ? { rule: 'T-RISK', text: `It changes a file classed ${risk === 'critical' ? 'Critical' : 'Elevated'}.` } : { rule: 'T-UNKNOWN', text: 'No other rule matched.' };
 
 const compare = (a: TriageRow, b: TriageRow): number => {
   if (a.late !== b.late) return a.late ? 1 : -1;
@@ -153,7 +157,10 @@ export function buildTriage(pulls: readonly PullSummary[], sessions: readonly Se
     const placed = placeRow(pr, bySession.get(key), stackedOn, now, extras.facts?.get(key), extras.kept?.has(key) === true);
     if (held == null || heldKey !== key) return [placed];
     const { risk: _risk, ...rest } = held.row;
-    open = { ...rest, pull: pr, newCommits: placed.newCommits, ...(placed.risk === undefined ? {} : { risk: placed.risk }) };
+    // Opening it classifies it, so that one reason stops being true while the row is open.
+    const { risk } = placed;
+    const reasons = risk === undefined ? rest.reasons : rest.reasons.map((r) => (r.text === UNCLASSIFIED ? riskReason(risk) : r));
+    open = { ...rest, reasons, pull: pr, newCommits: placed.newCommits, ...(placed.risk === undefined ? {} : { risk: placed.risk }) };
     return [];
   });
   /** Puts the open row back in its slot, on its own side of the "quiet" heading, however the others were sorted. */

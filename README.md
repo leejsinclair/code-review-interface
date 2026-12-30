@@ -12,9 +12,13 @@ The screenshots come from a seeded demo on a local GitLab, with scripted AI text
 
 Home sorts the open pull requests in every clone under your base folder into three tiers. **Urgent** holds the ones that target a release, carry a security or compliance label, have another pull request stacked on them, or have had no activity for two working days. **Quick approvals**, between the two, lists small changes the path rules class no higher than Normal, with passing checks, no open thread and nobody requesting changes. Each needs its own click to approve, and one with a file no rule matched has to be opened first. **Important** is the rest of your review work, riskiest first. **Information only** holds drafts, your own pull requests and the ones waiting on their author or on a merge. Each row says why it is there, and you can arrange the list by issue instead. The reviews you have started are listed below, those with new commits first.
 
+![Home screen with open merge requests in priority tiers: one lockfile change in Quick approvals with an Approve button, and the rest in Important with the reason each is there](docs/screenshots/review-queue.png)
+
+### Review in the list
+
 **Open review** opens a pull request in its row. Its files are grouped by class: Critical to read first, then Elevated, with the rest closed. A Critical file shows the changed test with the same file name beside it, or says there is none. You can comment on a line, request changes, approve, withdraw or override a file's class there. Once every Critical and Elevated file is marked viewed, "All viewed, Approve now" appears; only clicking it approves. If you approve with something unread or a comment unfinished, the workbench names it and asks again. The row keeps its place until you close it, and **Open full review** has everything else.
 
-![Home screen with open merge requests in priority tiers: one lockfile change in Quick approvals with an Approve button, and the rest in Important with the reason each is there](docs/screenshots/review-queue.png)
+![A merge request open in its row on Home: its Critical files listed first, the session token diff with the matching test beside it, and the review decision below](docs/screenshots/review-in-list.png)
 
 ### Quick approvals
 
