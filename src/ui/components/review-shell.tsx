@@ -3,20 +3,18 @@
 // review header, navigation and context strip, and keeps scroll per route. Keyed by session id by the app.
 
 import type { ComponentChildren } from 'preact';
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { Question, SessionDetail } from '../../contracts/http.ts';
-import { ApiError, getSession, listQuestions, openSession, refreshSession, subscribeSession, type SessionStream, type SessionStreamOptions } from '../api.ts';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { refreshSession } from '../api.ts';
 import { ACTION_LABELS, REVIEW_NAV_LABELS } from '../labels.ts';
-import { createLiveStream, type LiveState, type LiveStream } from '../state/live-stream.ts';
-import { ReviewContext, type ReviewContextValue } from '../state/review-context.ts';
+import { ReviewContext } from '../state/review-context.ts';
 import { parseRoute, routeKey, type Route } from '../state/routes.ts';
+import { useLiveSession } from '../state/use-live-session.ts';
 import { readSession, writeSession } from '../state/view-state.ts';
 import { Badge } from './badge.tsx';
 import { ContextVersion } from './claims.tsx';
 import { LiveBanner } from './live-banner.tsx';
 import { SessionActions } from './session-actions.tsx';
 
-type Handlers = Parameters<ReviewContextValue['subscribe']>[0];
 const overviewHref = (id: string): string => `#/sessions/${encodeURIComponent(id)}`;
 
 /** Restores a saved scroll offset, retrying while the page is still growing. */
@@ -31,66 +29,12 @@ function restoreScroll(y: number): void {
 
 export function ReviewShell(props: { sessionId: string; children?: ComponentChildren }) {
   const { sessionId } = props;
-  const outer = useContext(ReviewContext);
-  const [detail, setDetail] = useState<SessionDetail | null>(null);
-  const [gone, setGone] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [questions, setQuestions] = useState<Question[]>([]);
-  const [live, setLive] = useState<LiveState>('connecting');
+  const { detail, setDetail, gone, error, fail, questions, live, reconnect, value } = useLiveSession(sessionId);
   const [hash, setHash] = useState(location.hash);
   const [busy, setBusy] = useState(false);
-  const listeners = useRef(new Set<Handlers>());
-  const stream = useRef<SessionStream | null>(null);
-  const model = useRef<LiveStream | null>(null);
   const prevHash = useRef(location.hash);
 
-  const fail = (e: unknown): void => {
-    if (e instanceof ApiError && e.status === 404) setGone(true);
-    else setError(e instanceof Error ? e.message : 'The request failed.');
-  };
-  const reloadDetail = useCallback(() => getSession(sessionId).then((d) => (setDetail(d), setError(null))).catch(fail), [sessionId]);
-  const reloadQuestions = useCallback(() => listQuestions(sessionId).then(setQuestions).catch(() => undefined), [sessionId]);
-
-  const open = useCallback((): void => {
-    stream.current?.close();
-    const each = (key: keyof Handlers) => (data: unknown): void => {
-      for (const l of listeners.current) (l[key] as ((d: unknown) => void) | undefined)?.(data);
-    };
-    const options: SessionStreamOptions = {
-      session: (d) => (each('session')(d), void reloadDetail()),
-      snapshot: (d) => (each('snapshot')(d), void reloadDetail()),
-      question: (d) => (each('question')(d), void reloadQuestions()),
-      'answer-delta': each('answer-delta'),
-      summary: each('summary'),
-      'summary-delta': each('summary-delta'),
-      risk: each('risk'),
-      // The Context rows for specification and TDD evidence come from the session detail, so refresh it too.
-      'spec-context': (d) => (each('spec-context')(d), void reloadDetail()),
-      onQuestions: (q) => {
-        setQuestions(q);
-        for (const l of listeners.current) l.onQuestions?.(q);
-      },
-      onSummaries: (id, s) => {
-        for (const l of listeners.current) l.onSummaries?.(id, s);
-      },
-      onOpen: () => {
-        model.current?.opened();
-        void reloadDetail(); // an event sent between the first GET and this subscription is not replayed
-      },
-      onError: (rs) => {
-        model.current?.errored(rs);
-        void getSession(sessionId).catch(fail); // a deleted session answers 404
-      },
-    };
-    stream.current = subscribeSession(sessionId, options);
-  }, [sessionId, reloadDetail, reloadQuestions]);
-
   useEffect(() => {
-    model.current = createLiveStream(setLive);
-    openSession(sessionId)
-      .then((d) => (setDetail(d), void reloadQuestions()))
-      .catch(fail);
-    open();
     const onHash = (): void => {
       const prev = parseRoute(prevHash.current);
       writeSession(sessionId, { scroll: { [routeKey(prev)]: Math.round(window.scrollY) } });
@@ -100,8 +44,6 @@ export function ReviewShell(props: { sessionId: string; children?: ComponentChil
     addEventListener('hashchange', onHash);
     return () => {
       removeEventListener('hashchange', onHash);
-      stream.current?.close();
-      model.current?.dispose();
     };
   }, [sessionId]);
 
@@ -111,27 +53,6 @@ export function ReviewShell(props: { sessionId: string; children?: ComponentChil
     if (y !== undefined && y > 0) restoreScroll(y);
     else window.scrollTo(0, 0);
   }, [hash, sessionId, detail === null]);
-
-  const reconnect = (): void => {
-    model.current?.reconnect();
-    open();
-    void reloadDetail();
-    void reloadQuestions().then(() => undefined);
-  };
-
-  const value = useMemo<ReviewContextValue>(
-    () => ({
-      ...(detail === null ? {} : { session: detail }),
-      subscribe(handlers) {
-        listeners.current.add(handlers);
-        return () => void listeners.current.delete(handlers);
-      },
-      announce: outer.announce,
-      announceBackground: outer.announceBackground,
-      openAsk: outer.openAsk,
-    }),
-    [detail, outer.announce, outer.announceBackground, outer.openAsk],
-  );
 
   if (gone) {
     return (

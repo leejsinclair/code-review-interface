@@ -4,7 +4,7 @@
 // fork for a fork PR, at the source branch (R10).
 
 import { decisionsAcross } from '../my-decisions.ts';
-import { readSignals, worstCheck } from '../signals.ts';
+import { answered, readSignals, waitingFrom, worstCheck } from '../signals.ts';
 import { AdapterError, type AdapterDeps, type AdapterDescriptor, type SignInCheck } from '../../contracts/shared.ts';
 import type {
   ChangedFileInfo,
@@ -294,6 +294,8 @@ export function createBitbucketCloudSourceControl(deps: AdapterDeps): SourceCont
     async reviewSignals(repo, number, headCommit) {
       const base = `${API}/repositories/${repoPath(repo.id)}`;
       const raw = getRawPr(repo, number);
+      let read: Promise<Json[]> | undefined;
+      const comments = (): Promise<Json[]> => (read ??= getPages(`${base}/pullrequests/${number}/comments?pagelen=100`));
       return readSignals({
         async checks() {
           const builds = await getPages(`${base}/commit/${encodeURIComponent(headCommit)}/statuses?pagelen=100`);
@@ -301,9 +303,39 @@ export function createBitbucketCloudSourceControl(deps: AdapterDeps): SourceCont
         },
         async threads() {
           if (Number((await raw).task_count ?? 0) > 0) return 'open';
-          const comments = await getPages(`${base}/pullrequests/${number}/comments?pagelen=100`);
-          const open = comments.some((c) => c.parent === undefined && c.deleted !== true && obj(c.inline).path !== undefined && (c.resolution === undefined || c.resolution === null));
+          const open = (await comments()).some((c) => c.parent === undefined && c.deleted !== true && obj(c.inline).path !== undefined && (c.resolution === undefined || c.resolution === null));
           return open ? 'open' : 'none';
+        },
+        async waitingSince() {
+          const pull = await raw;
+          const author = str(obj(pull.author).account_id);
+          // Newest first. An update that carries another commit than the one before it is a push.
+          const updates = (await getPages(`${base}/pullrequests/${number}/activity?pagelen=50`)).map((a) => obj(a.update)).filter((u) => u.date !== undefined);
+          const commit = (u: Json | undefined): string => str(obj(obj(obj(u).source).commit).hash);
+          return waitingFrom(
+            [
+              { at: pull.created_on, by: author, starts: true },
+              ...updates.map((u, i) => ({ at: u.date, by: '', starts: (updates[i + 1] !== undefined && commit(u) !== commit(updates[i + 1])) || Array.isArray(obj(obj(u.changes).reviewers).added) })),
+              ...(await comments()).filter((c) => c.deleted !== true).map((c) => ({ at: c.created_on, by: str(obj(c.user).account_id) })),
+            ],
+            author,
+            (await whoAmI()).accountId,
+          );
+        },
+        async repliedToMe() {
+          const kept = (await comments()).filter((c) => c.deleted !== true);
+          const byId = new Map(kept.map((c) => [String(c.id), c]));
+          const top = (c: Json): Json => {
+            const parent = byId.get(String(obj(c.parent).id));
+            return parent === undefined ? c : top(parent);
+          };
+          const threads = new Map<Json, string[]>();
+          for (const c of kept) {
+            const first = top(c);
+            if (obj(first.inline).path === undefined || (first.resolution ?? null) !== null) continue;
+            threads.set(first, [...(threads.get(first) ?? []), str(obj(c.user).account_id)]);
+          }
+          return threads.size > 0 && answered(threads.values(), (await whoAmI()).accountId);
         },
         async changesRequested() {
           const { participants } = await raw;

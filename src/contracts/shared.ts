@@ -11,8 +11,14 @@ export type Authorize = (request: Request) => Request;
 /** Every adapter HTTP call goes through the read-only layer, which refuses any method but GET (VIII.3, FR-027). */
 export type ReadOnlyFetch = (url: string, init?: { headers?: Record<string, string> }) => Promise<Response>;
 
+/**
+ * One fixed question to a platform's query endpoint, for a fact its GET endpoints do not serve (VIII.3). The document is
+ * a constant in the adapter and has to be a single `query`; anything else is refused before the network is touched.
+ */
+export type ReadOnlyQuery = (url: string, document: string, variables: Readonly<Record<string, string | number>>, init?: { headers?: Record<string, string> }) => Promise<unknown>;
+
 /** What an adapter factory is given. `fetch` is injected so tests replay recorded fixtures. */
-export type AdapterDeps = { fetch: ReadOnlyFetch; authorize: Authorize };
+export type AdapterDeps = { fetch: ReadOnlyFetch; authorize: Authorize; query?: ReadOnlyQuery };
 
 export type AdapterErrorCode =
   /** 401 or 403: that platform's sign-in is marked expired (FR-040). */

@@ -217,6 +217,8 @@ export type PullSummary = {
   labels?: string[];
   /** True when the source branch lives in another repository. */
   fromFork?: boolean;
+  /** Who was asked to review, seen from the signed-in reviewer. Absent when the platform's list does not say. */
+  requestedFrom?: { me: boolean; others: string[]; teams: string[] };
   /** Present when a session exists. */
   sessionId?: string;
   /** The pull request's head commit as the list reports it. It may be an abbreviated prefix of the full sha; compare by prefix, not equality. */
@@ -224,6 +226,9 @@ export type PullSummary = {
   /** The pull request's page on the platform, opened in a new browser tab. */
   webUrl?: string;
 };
+
+/** Files to read first, with their changed lines: Critical (must) and Elevated (should). */
+export type ToRead = { must: { files: number; lines: number }; should: { files: number; lines: number } };
 
 /** What Home learns about one listed pull request after the list has loaded (specs/010-quick-approvals). */
 export type PullFacts = {
@@ -235,6 +240,10 @@ export type PullFacts = {
   files: number;
   linesAdded: number;
   linesRemoved: number;
+  /** What changed since the commit of the reviewer's session, when the head moved past it. */
+  since?: { files: number; lines: number };
+  /** What the rules class Critical and Elevated. Absent when the changed lines could not be read. */
+  toRead?: ToRead;
   /** Rules that applied, with the number of files each applied to. */
   rules: { id: string; files: number }[];
   /** Files no rule matched. */
@@ -250,6 +259,21 @@ export type PullFacts = {
 /** `POST /api/pulls/approve`: the signed-in reviewer's approval of one listed pull request, on one click. */
 export type QuickApprovalBody = { repository: string; prNumber: number; expectedHead: string; requestId: string };
 export type QuickApprovalResult = ReviewActionResult & { sessionId: string };
+
+/** Where the reviewer put one pull request in their own list (specs/012-queue-actions). Kept on this computer only. */
+export type QueueMark = {
+  /** The head when it was put there: new commits end it. */
+  headCommit: string;
+  place?: 'snoozed' | 'important' | 'info';
+  /** When a snooze ends, ISO 8601; without it, only new commits end it. */
+  until?: string;
+  /** Whom the reviewer asked, in a comment, to take the review or to split the change. */
+  asked?: { for: 'split' | 'hand'; who: string };
+};
+/** `GET /api/pulls/marks`. The repository is in lower case. */
+export type QueueMarkEntry = QueueMark & { repository: string; number: number };
+/** `POST /api/pulls/mark`: replaces the mark, or removes it when `mark` is null. */
+export type QueueMarkBody = { repository: string; prNumber: number; mark: QueueMark | null };
 
 export type PullGroup = {
   repository: string;
@@ -284,6 +308,10 @@ export type SessionSummary = {
   webUrl?: string;
   /** The highest risk class of any file in the latest snapshot; absent until the files are classified. */
   highestRisk?: RiskClass;
+  /** The same files counted: with the AI's view and the reviewer's overrides, where the list only has the rules. */
+  toRead?: ToRead;
+  /** Acceptance criteria that its last check against the spec found no test for. */
+  untested?: number;
 };
 
 export type IssueOrigin = 'branch' | 'title' | 'description';
@@ -362,9 +390,15 @@ export type ChangedFile = {
   binary: boolean;
   language?: string;
   skipped?: SkipReason;
+  /** The same edit is made in this many files; they share `set`. `differs`: this one has that edit and more. */
+  repeats?: { set: number; files: number; differs?: true };
+  /** This file's change is not what it was at `SnapshotDetail.since`: its lines that are new since, and how many went. */
+  since?: { lines: { side: Side; line: number }[]; dropped: number; isNew?: true };
 };
 
 export type SnapshotDetail = SnapshotSummary & {
+  /** The snapshot the reviewer had before this one, when its commit differs. `gone`: files no longer changed. */
+  since?: { headCommit: string; takenAt: string; commits: number | null; gone: string[] };
   commits: CommitSummary[];
   /** In diff order. */
   files: ChangedFile[];

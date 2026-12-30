@@ -33,6 +33,10 @@ export type PullRequestInfo = {
   labels?: string[];
   /** True when the source branch lives in another repository; its name then says nothing about this one's branches. */
   fromFork?: boolean;
+  /** Handles of the people asked to review. Absent when the platform's list does not report them. */
+  reviewers?: string[];
+  /** Teams asked to review, on a platform that can ask one. */
+  reviewerTeams?: string[];
 };
 
 /** The reviewer's own current decision, as read for a list. `commit` only when the platform records it. */
@@ -45,10 +49,19 @@ export type ListedDecision = { kind: ReviewDecision['kind']; commit?: string };
 export type ReviewSignals = {
   /** Every check on the head commit together; `none` when none ran. */
   checks: 'passed' | 'failed' | 'running' | 'none' | null;
+  /**
+   * When the author last handed it over: the latest of opening it, asking for a review, pushing and replying. Absent when
+   * it could not be read, or when the signed-in reviewer has spoken since. About the pull request, never kept (VII.1).
+   */
+  waitingSince?: string;
   /** `unclear`: there are review comments and the platform does not say whether they are resolved. */
   threads: 'none' | 'open' | 'unclear' | null;
   /** Any reviewer's current decision asks for changes. */
   changesRequested: boolean | null;
+  /** Handles of reviewers the platform says have started and not finished. Absent when there are none or it cannot tell. */
+  reviewing?: string[];
+  /** A thread the signed-in reviewer wrote in, not known to be resolved, ends with someone else's words. */
+  repliedToMe?: true;
 };
 
 /** Who the signed-in reviewer is on the platform (feature 004, FR-020). Audit data only (constitution VII.2). */

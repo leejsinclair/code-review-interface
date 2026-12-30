@@ -3,7 +3,7 @@
 // head, a fork's too, is fetched from the base project's `refs/merge-requests/<iid>/head`.
 
 import { decisionsAcross } from '../my-decisions.ts';
-import { readSignals } from '../signals.ts';
+import { answered, readSignals, waitingFrom } from '../signals.ts';
 import type { AdapterDeps, AdapterDescriptor, SignInCheck } from '../../contracts/shared.ts';
 import { AdapterError } from '../../contracts/shared.ts';
 import type { Anchor, Comment, ReviewCapability, ReviewDecision } from '../../contracts/source-control-writer.ts';
@@ -46,6 +46,7 @@ function toPullRequest(raw: Json): PullRequestInfo {
     draft: raw.draft === true,
     labels: Array.isArray(raw.labels) ? raw.labels.filter((l) => typeof l === 'string') : [],
     fromFork: raw.source_project_id !== raw.target_project_id,
+    ...(Array.isArray(raw.reviewers) ? { reviewers: raw.reviewers.map((r) => str(obj(r).username)) } : {}),
   };
 }
 
@@ -272,6 +273,12 @@ export function createGitlabSourceControl(
     },
 
     async reviewSignals(repo, number, headCommit) {
+      const once = (path: string): (() => Promise<Json[]>) => {
+        let pages: Promise<Json[]> | undefined;
+        return () => (pages ??= api.pages(`${mr(repo, number)}/${path}`));
+      };
+      const discussions = once('discussions');
+      const reviewers = once('reviewers');
       return readSignals({
         async checks() {
           const raw = obj(await api.json(mr(repo, number)));
@@ -284,11 +291,34 @@ export function createGitlabSourceControl(
           return PIPELINE[str(pipeline.status)] ?? 'running';
         },
         async threads() {
-          const open = (await api.pages(`${mr(repo, number)}/discussions`)).some((d) => Array.isArray(d.notes) && (d.notes as Json[]).some((n) => n.resolvable === true && n.resolved !== true));
+          const open = (await discussions()).some((d) => Array.isArray(d.notes) && (d.notes as Json[]).some((n) => n.resolvable === true && n.resolved !== true));
           return open ? 'open' : 'none';
         },
         async changesRequested() {
-          return (await api.pages(`${mr(repo, number)}/reviewers`)).some((r) => r.state === 'requested_changes');
+          return (await reviewers()).some((r) => r.state === 'requested_changes');
+        },
+        async reviewing() {
+          return (await reviewers()).filter((r) => r.state === 'review_started').map((r) => str(obj(r.user).username));
+        },
+        async waitingSince() {
+          const raw = obj(await api.json(mr(repo, number)));
+          const author = str(obj(raw.author).username);
+          const notes = (await discussions()).flatMap((d) => (Array.isArray(d.notes) ? (d.notes as Json[]) : []));
+          return waitingFrom(
+            [
+              { at: raw.created_at, by: author, starts: true },
+              ...notes.map((n) => {
+                const pushedOrAsked = n.system === true && /^(added \d+ (new )?commits?|requested review from|marked this merge request as \*\*ready)/.test(str(n.body));
+                return { at: n.created_at, by: n.system === true ? '' : str(obj(n.author).username), starts: pushedOrAsked };
+              }),
+            ],
+            author,
+            await myUsername(),
+          );
+        },
+        async repliedToMe() {
+          const open = (await discussions()).map((d) => (Array.isArray(d.notes) ? (d.notes as Json[]) : []).filter((n) => n.system !== true)).filter((notes) => notes[0]?.resolved !== true);
+          return answered(open.map((notes) => notes.map((n) => str(obj(n.author).username))), await myUsername());
         },
       });
     },

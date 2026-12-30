@@ -21,6 +21,8 @@ import type {
   ProviderStatus,
   PullFacts,
   PullGroup,
+  QueueMarkBody,
+  QueueMarkEntry,
   QuickApprovalBody,
   QuickApprovalResult,
   Question,
@@ -197,6 +199,15 @@ export function listPullFacts(repository: string): Promise<PullFacts[]> {
 /** Posts the reviewer's approval of one listed pull request. */
 export function approvePull(body: QuickApprovalBody): Promise<QuickApprovalResult> {
   return request<QuickApprovalResult>('POST', '/api/pulls/approve', body);
+}
+
+/** Where the reviewer put pull requests in their own list. */
+export function listQueueMarks(): Promise<QueueMarkEntry[]> {
+  return request<QueueMarkEntry[]>('GET', '/api/pulls/marks');
+}
+
+export function setQueueMark(body: QueueMarkBody): Promise<unknown> {
+  return request<unknown>('POST', '/api/pulls/mark', body);
 }
 
 /** The last known list per repository, with no platform call; empty before the first fresh list. */

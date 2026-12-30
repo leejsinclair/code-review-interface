@@ -4,7 +4,7 @@
 // Code is rendered as text.
 
 import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { ChangedFile, DiffLine, FileDiff, Scope, Side, SnapshotDetail } from '../../contracts/http.ts';
+import type { ChangedFile, DiffLine, FileDiff, Scope, SnapshotDetail } from '../../contracts/http.ts';
 import { getFileDiff, getSession, getSnapshot } from '../api.ts';
 import { AsyncRegion } from '../components/async-region.tsx';
 import { Badge } from '../components/badge.tsx';
@@ -12,6 +12,7 @@ import { FileList } from '../components/file-list.tsx';
 import { CommentBox } from '../components/comment-box.tsx';
 import { CommentThread } from '../components/comment-thread.tsx';
 import { DecisionPanel } from '../components/decision-panel.tsx';
+import { DiffRowWithThreads } from '../components/diff-rows.tsx';
 import { FileNotes } from '../components/file-notes.tsx';
 import { OverrideDialog, OverrideHistory, OverrideState } from '../components/override-dialog.tsx';
 import { RiskBadge } from '../components/risk-badge.tsx';
@@ -25,11 +26,11 @@ import { useReviewComments, threadsOf, commentsOf, type CommentThreadView } from
 import { useReviewDecision } from '../state/use-review-decision.ts';
 import { buildRoute, codeHref, type DiffFocus } from '../state/routes.ts';
 import { ReviewContext } from '../state/review-context.ts';
-import { anchor, extend, isSelected, lineNumber, move, scopeText, toScope, type Cursor, type Selection } from '../state/selection.ts';
+import { anchor, extend, lineNumber, move, scopeText, toScope, type Cursor, type Selection } from '../state/selection.ts';
 import { riskMarks, type RiskMark } from '../state/risk-links.ts';
 import { useRisk } from '../state/use-risk.ts';
 import { readSession, writeSession } from '../state/view-state.ts';
-import { Flag, PanelLeftClose, PanelLeftOpen } from 'lucide-preact';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-preact';
 import { RISK_LABELS } from '../labels.ts';
 import { IconButton } from '../components/icon-button.tsx';
 import { MarkdownPreview } from '../components/markdown-preview.tsx';
@@ -84,7 +85,7 @@ export function DiffScreen(props: { sessionId: string; path: string; focus?: Dif
   const focusCursor = useRef(false);
   const [markIdx, setMarkIdx] = useState(-1);
   const risk = useRisk(sessionId, loaded?.snapshot.snapshotId);
-  const fileView = useFileView(sessionId);
+  const fileView = useFileView(sessionId, loaded?.snapshot.headCommit);
   const overrideDialog = useRef<HTMLDialogElement>(null);
   const [historyVersion, setHistoryVersion] = useState(0);
   const reviewComments = useReviewComments(sessionId);
@@ -447,65 +448,5 @@ export function DiffScreen(props: { sessionId: string; path: string; focus?: Dif
         </div>
       )}
     </AsyncRegion>
-  );
-}
-
-function DiffRow(props: { line: DiffLine; marks: ReadonlyMap<string, RiskMark>; selection: Selection | null; cursor: Cursor | null; onPick: (side: Side, n: number) => void }) {
-  const { line, marks, selection, cursor, onPick } = props;
-  const headN = lineNumber(line, 'head');
-  const baseN = lineNumber(line, 'base');
-  const side: Side | null = baseN !== undefined ? 'base' : headN !== undefined ? 'head' : null;
-  const n = side === 'base' ? baseN : headN;
-  const selected = (headN !== undefined && isSelected(selection, 'head', headN)) || (baseN !== undefined && isSelected(selection, 'base', baseN));
-  const riskMark = (headN === undefined ? undefined : marks.get(`head:${headN}`)) ?? (baseN === undefined ? undefined : marks.get(`base:${baseN}`));
-  const mark = line.type === 'add' ? '+' : line.type === 'remove' ? '−' : ' ';
-  const kind = line.type === 'add' ? 'added' : line.type === 'remove' ? 'removed' : 'unchanged';
-  const btn = (s: Side, num: number) => (
-    <button
-      type="button"
-      tabIndex={cursor?.side === s && cursor.line === num ? 0 : -1}
-      data-cursor={cursor?.side === s && cursor.line === num ? 'true' : undefined}
-      aria-label={`${s === 'head' ? 'New' : 'Old'} line ${num}, ${kind}`}
-      onClick={() => onPick(s, num)}
-    >
-      {num}
-    </button>
-  );
-  return (
-    <tr
-      class="diff-line"
-      data-type={line.type}
-      aria-selected={side === null ? undefined : selected ? 'true' : 'false'}
-      {...(side === null || n === undefined ? {} : { 'data-testid': `diff-line-${side}-${n}` })}
-    >
-      <td class="line-no">{baseN !== undefined ? btn('base', baseN) : (line.oldLine ?? '')}</td>
-      <td class="line-no">{headN !== undefined ? btn('head', headN) : (line.newLine ?? '')}</td>
-      <td class="mark" aria-hidden="true">{mark}</td>
-      <td class="risk-mark" data-testid={side === null || n === undefined ? undefined : `risk-mark-${side}-${n}`}>
-        {riskMark !== undefined && (
-          <span role="img" aria-label={`Risk mark: ${riskMark.label}`} title={riskMark.label}>
-            <Flag size={14} aria-hidden="true" focusable="false" />
-          </span>
-        )}
-      </td>
-      <td class="text">{line.text}</td>
-    </tr>
-  );
-}
-
-/** A diff row followed by the comment threads that end on it (one row per thread, spanning the table). */
-function DiffRowWithThreads(props: Parameters<typeof DiffRow>[0] & { threads: ReadonlyMap<string, CommentThreadView[]>; render: (thread: CommentThreadView) => preact.ComponentChild }) {
-  const { threads, render, ...row } = props;
-  const keys = [row.line.newLine === undefined ? null : `head:${row.line.newLine}`, row.line.type === 'remove' && row.line.oldLine !== undefined ? `base:${row.line.oldLine}` : null];
-  const here = keys.flatMap((k) => (k === null ? [] : (threads.get(k) ?? [])));
-  return (
-    <>
-      <DiffRow {...row} />
-      {here.map((thread) => (
-        <tr class="comment-row" key={thread.threadId}>
-          <td colSpan={5}>{render(thread)}</td>
-        </tr>
-      ))}
-    </>
   );
 }

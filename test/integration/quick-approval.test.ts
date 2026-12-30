@@ -66,6 +66,22 @@ test('one click posts one approval of the listed commit, recorded on a session t
   assert.equal(cached.approvedByMe, true);
 });
 
+test('spec 012: where the reviewer puts a pull request is kept here and nothing is sent to the platform', async (t) => {
+  const { b, writes, listed } = await bench(t);
+  const post = (mark: unknown, extra: Json = {}) => b.client.post('/api/pulls/mark', { repository: 'acme/widgets', prNumber: 2, mark, ...extra });
+  const marks = async (): Promise<Json[]> => (await b.client.get('/api/pulls/marks')).json as Json[];
+  const mark = { headCommit: listed.headCommit, place: 'snoozed', until: '2026-11-11T09:00:00.000Z', asked: { for: 'split', who: 'dana' } };
+  assert.equal((await post(mark)).status, 200);
+  assert.deepEqual(await marks(), [{ repository: 'acme/widgets', number: 2, ...mark }]);
+  for (const bad of [{}, { headCommit: 'x' }, { headCommit: 'x', place: 'approved' }, { headCommit: 'x', place: 'info', until: mark.until }, { headCommit: 'x', place: 'snoozed', until: 'soon' }, { headCommit: 'x', asked: { for: 'hand', who: '' } }]) {
+    assert.equal((await post(bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await marks()).length, 1);
+  assert.equal((await post(null)).status, 200);
+  assert.deepEqual(await marks(), []);
+  assert.deepEqual(writes, []);
+});
+
 test('what changed since the list loaded refuses the click: nothing is posted and no session starts', async (t) => {
   const { approve, state, writes, sessions, facts } = await bench(t);
   await facts();

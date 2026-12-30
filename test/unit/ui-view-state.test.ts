@@ -3,6 +3,7 @@ import { beforeEach, test } from 'node:test';
 
 import {
   clearSession,
+  keepUnfinished,
   DRAFT_MAX,
   readDashboard,
   readSession,
@@ -50,12 +51,12 @@ test('write then read round-trips under the right key', () => {
 test('stored JSON holds only allowlisted keys', () => {
   writeSession('a', { draft: 'x', password: 'secret', token: 't' } as any);
   const raw = JSON.parse(store.data.get('prwb:view:a')!);
-  const allowed = new Set(['v', 'draft', 'category', 'answerFor', 'scope', 'scroll', 'lastDiffPath', 'fileListCollapsed', 'fileOrder', 'riskScope', 'viewed']);
+  const allowed = new Set(['v', 'draft', 'category', 'answerFor', 'scope', 'scroll', 'lastDiffPath', 'fileListCollapsed', 'fileOrder', 'riskScope', 'viewed', 'viewedHead', 'unfinished', 'review']);
   for (const k of Object.keys(raw)) assert.ok(allowed.has(k), k);
   assert.equal(raw.v, 1);
   writeDashboard({ text: 'q', token: 'z' } as any);
   const d = JSON.parse(store.data.get('prwb:view:dashboard')!);
-  for (const k of Object.keys(d)) assert.ok(['v', 'text', 'repository', 'scroll', 'collapsedGroups', 'hideApproved', 'collapsedLanes', 'arrange', 'expandedTiers'].includes(k), k);
+  for (const k of Object.keys(d)) assert.ok(['v', 'text', 'repository', 'scroll', 'collapsedGroups', 'hideApproved', 'collapsedLanes', 'arrange', 'expandedTiers', 'who', 'sessionsOpen'].includes(k), k);
 });
 
 test('unknown stored keys are dropped on read', () => {
@@ -216,4 +217,16 @@ test('view-state.ts imports nothing from api.ts, so neither choice can reach a s
   const source = await readFile(new URL('../../src/ui/state/view-state.ts', import.meta.url), 'utf8');
   assert.equal(/from ['"][^'"]*api(\.ts)?['"]/.test(source), false);
   assert.equal(/\bfetch\b|EventSource|XMLHttpRequest/.test(source), false);
+});
+
+// spec 011 (FR-009): unfinished text stays in the tab under where it belongs.
+test('unfinished text is kept by key, forgotten when emptied, and leaves the rest alone', () => {
+  writeSession('u', { draft: 'a question' });
+  keepUnfinished('u', 'decision', 'Please');
+  keepUnfinished('u', 'line:head:4:a.ts', 'Why?');
+  keepUnfinished('u', 'decision', '  ');
+  assert.deepEqual(readSession('u').unfinished, { 'line:head:4:a.ts': 'Why?' });
+  assert.equal(readSession('u').draft, 'a question');
+  store.setItem('prwb:view:u', JSON.stringify({ v: 1, unfinished: { a: 1, b: 'x' } }));
+  assert.deepEqual(readSession('u').unfinished, { b: 'x' });
 });

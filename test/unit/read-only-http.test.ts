@@ -344,3 +344,12 @@ test('VO-028 a request that is not a GET is never kept, and it does not hide a l
   assert.equal(calls(), 1, 'the refused requests never reached the network');
   assert.deepEqual(rec.requests.map((r) => r.method), ['GET']);
 });
+
+test('a success without a body (204, 205) is a response, not an error', async () => {
+  const { createReadOnlyFetch } = (await import('../../src/adapters/read-only-http.ts')) as ReadOnlyHttp;
+  for (const status of [204, 205]) {
+    const ro = createReadOnlyFetch({ platform: PLATFORM, fetch: async () => new Response(null, { status }) });
+    const response = await ro(`${BASE}/empty`);
+    assert.deepEqual([response.status, await response.text()], [status, '']);
+  }
+});

@@ -8,7 +8,7 @@
 
 1. **Reviewer actions are allowed, narrowly (II.1, II.4, VIII.3, X.11, XI.5).** The product may post and reply to comments, edit or delete its own comments, approve, request changes, and withdraw. It still never merges, declines, or changes code, branches or issues. Every write is started by a person, sent by one deliberate click on a control that names the action, never chosen or batched by AI, tied to the head commit the reviewer viewed (refused if it moved), and recorded append-only. Amended by constitution 3.0.0: the separate preview step was dropped. Writes go only through a new `SourceControlWriter` contract with its own allowlist. Read adapters stay read-only and share no write-capable client with it.
 2. **The reviewer's own approval may be shown (II.2).** It is read from the platform and labelled as theirs. It is not the product's readiness verdict, which is still never shown as approved.
-3. **The queue may be ordered by pull request attributes (VII.1).** Age, size, risk class and whether the reviewer was asked are allowed, with visible reasons. "Time waiting on a person" is not, so the extension's waiting-time priority factor is dropped.
+3. **The queue may be ordered by pull request attributes (VII.1).** Age, size, risk class and whether the reviewer was asked are allowed, with visible reasons. "Time waiting on a person" is not, so the extension's waiting-time priority factor is dropped. (Changed by [ADR 0004](0004-waiting-clock-and-read-only-queries.md): how long a pull request has waited for a review may be shown.)
 4. **Scope grows by named features (Q.2).** Seven features, in this order:
    - 004 risk-based review focus (FR-3, already Phase 1)
    - 005 review progress

@@ -94,43 +94,188 @@ export const DASHBOARD_LABELS = {
 /** Home's priority tiers (specs/009-priority-tiers). */
 export const TRIAGE_LABELS = {
   tier: { urgent: 'Urgent', quick: 'Quick approvals', important: 'Important', info: 'Information only' },
-  summary: { urgent: 'need you now', quick: 'quick to approve', important: 'to plan for', info: 'for information' },
+  headline: (n: number): string => (n === 0 ? 'Nothing needs you right now' : n === 1 ? '1 needs you now' : `${n} need you now`),
+  subline: (quick: number, important: number, info: number): string => `${quick} quick ${quick === 1 ? 'approval' : 'approvals'}, ${important} to plan for, ${info} for information`,
+  noMatch: { urgent: 'Nothing urgent matches the filter.', quick: 'No quick approval matches the filter.', important: 'Nothing important matches the filter.', info: 'Nothing here.' },
+  columns: { need: 'To read', bar: 'Of 400 lines', asked: 'Requested from', waiting: 'Waiting', author: 'Author' },
+  nothingFlagged: 'Nothing flagged',
+  noRule: 'No rule matched',
+  asked: { you: 'You', team: 'Nobody has started', started: 'Has started', nobody: 'Nobody', unknown: 'Not reported' },
+  who: { all: 'Anyone', you: 'You', team: 'A team', other: 'With someone else' },
+  repositories: 'Repositories',
+  holdUp: (repository: string, number: number, others: number): string => `${repository} is stuck behind #${number}. ${others} more pull ${others === 1 ? 'request is' : 'requests are'} built on it.`,
+  info: { snoozed: 'Snoozed', snoozedShort: 'snoozed', mine: 'Approved by you, waiting to merge', mineShort: 'approved by you', others: 'Waiting on someone else', othersShort: 'waiting on someone else', moved: 'Moved here by you', movedShort: 'moved by you' },
+  weekends: 'Weekends don’t count.',
   empty: { urgent: 'Nothing is urgent right now.', quick: 'No pull request qualifies right now.', important: 'Nothing is waiting for your judgement.', info: 'Nothing here.' },
   arrange: 'Arrange by',
   byPriority: 'Priority',
   byIssue: 'Issue',
   notClassified: 'Not classified',
-  late: 'Quiet for 2 working days or more',
-  quietTitle: 'Working days since the last activity',
+  late: 'Waited 2 working days or more',
+  waitTitle: 'Working time since the review was asked for, or the author last pushed or replied.',
+  quietTitle: 'Working time since the last activity. When it was handed over could not be read, or you have answered since.',
   labelsMissing: 'The platform reports no labels, so a pull request cannot be marked urgent for a security or compliance label.',
 } as const;
 
+/** The reviewer's own moves on Home (specs/012-queue-actions). None of them is a verdict. */
+const TIER_NAME: Readonly<Record<string, string>> = TRIAGE_LABELS.tier;
+export const MOVE_LABELS = {
+  snooze: 'Snooze',
+  snoozeUntil: 'Snooze until',
+  hand: 'Hand over',
+  lower: { urgent: 'Not urgent', quick: 'Needs a closer look', important: 'Information only' } as Readonly<Record<string, string>>,
+  back: (tier: string): string => `Back to ${TIER_NAME[tier]}`,
+  endSnooze: (tier: string): string => `End snooze, back to ${TIER_NAME[tier]}`,
+  raise: 'Move to Important',
+  askedFor: (who: string): string => `Asked ${who}`,
+  notAccepted: 'Not accepted yet',
+  toSplit: 'To split it',
+  askedHand: (who: string): string => `You asked ${who} to take this review. It stays here, and counts as yours, until they start.`,
+  askedSplit: (who: string): string => `You asked ${who} to split this. It stays here until you take it back or new commits arrive.`,
+  takeBack: 'Take it back',
+  handText: (reasons: string): string => `@name could you take this review? ${reasons}`,
+  handHint: 'Replace “name” with the username of the person you are asking.',
+  reviewing: (names: string): string => `${names} is already reviewing this.`,
+  toast: {
+    snoozed: (n: number, label: string): string => `Snoozed #${n} until ${label}.`,
+    moved: (n: number, tier: string): string => `Moved #${n} to ${TIER_NAME[tier]}.`,
+    back: (n: number, tier: string): string => `#${n} is back in ${TIER_NAME[tier]}.`,
+    asked: (n: number, who: string, split: boolean): string => `Asked ${who} to ${split ? 'split' : 'review'} #${n}. It stays where it is until they do.`,
+    tookBack: (n: number): string => `You took #${n} back. Your comment stays on the pull request.`,
+    decided: (n: number, platformName: string, commit: string): string => `Posted your approval of #${n} on ${platformName} at ${commit.slice(0, 7)}.`,
+    changes: (n: number, platformName: string): string => `Requested changes on #${n} on ${platformName}.`,
+    withdrew: (n: number, platformName: string): string => `Withdrew your decision on #${n} on ${platformName}.`,
+  },
+  undo: 'Undo',
+  notSaved: 'That could not be kept, so nothing moved.',
+  notRead: 'What you snoozed or moved could not be read, so those pull requests are where the rules put them.',
+  quickEnd: 'That was the last quick approval. The pull requests below need reading first.',
+  shortcuts: 'Shortcuts',
+} as const;
+
+/** One key each, listed under Shortcuts. */
+export const SHORTCUTS: readonly (readonly [string, string])[] = [
+  ['J K', 'Move between pull requests'],
+  ['Enter', 'Expand'],
+  ['D', 'Start at the first must file'],
+  ['N P', 'Next or previous file'],
+  ['V', 'Mark viewed, go to next'],
+  ['A', 'Go to Approve'],
+  ['C', 'Comment on this file'],
+  ['M', 'Comment on the pull request'],
+  ['R', 'Request changes'],
+  ['O', 'Change a file’s level'],
+  ['F', 'Open full review'],
+  ['H', 'Hand over'],
+  ['S', 'Snooze'],
+  ['L', 'Lower one tier'],
+  ['U', 'Put a lowered one back'],
+  ['Z', 'Undo'],
+  ['I', 'Show information'],
+  ['/', 'Filter'],
+  ['?', 'Show or hide these'],
+];
+
 /** The quick approvals lane (specs/010-quick-approvals): candidates for reduced review, never a verdict. */
 export const QUICK_LABELS = {
-  note: (platformName: string): string => `Candidates for reduced review. Each Approve posts your approval of the listed commit on ${platformName}.`,
+  note: 'No must or should files, checks passed. Open any that no rule matched before approving.',
   reading: 'Reading the files, checks and threads of the open pull requests…',
   failed: (repositories: readonly string[]): string => `Could not read the files, checks and threads of ${repositories.join(', ')}, so none of its pull requests is listed here.`,
-  mustOpen: 'Open it first, then approve.',
-  clear: 'Clear finished rows',
+  clear: (n: number): string => `Clear ${n} approved`,
   approveOn: (number: number, title: string, platformName: string): string => `Approve #${number} ${title} on ${platformName}`,
   withdrawOn: (number: number, platformName: string): string => `Withdraw your approval of #${number} on ${platformName}`,
+} as const;
+
+/** An open row on Home (specs/011-expanded-view). Counts and names what was read; never a verdict. */
+export const EXPANDED_LABELS = {
+  open: 'Open review',
+  close: 'Close',
+  fullReview: 'Open full review',
+  level: { new: 'Changed', must: 'Must', should: 'Should', unknown: 'Not classified yet', could: 'Could', skim: 'Skim' },
+  scope: { new: 'Changed since you looked', must: 'Must', flagged: 'Must and should', all: 'Everything' },
+  find: (n: number): string => `Find one of ${n.toLocaleString('en')} files`,
+  found: 'Found',
+  pause: 'The next file goes past 400 lines. A good place to pause.',
+  overLines: 'Must alone is over 400 lines.',
+  overFiles: (n: number): string => `${n.toLocaleString('en')} files in one pull request.`,
+  askSplit: 'Ask for a split',
+  notMust: 'Not a must?',
+  changeLevel: 'Change level',
+  levelWhy: 'Why is this the wrong level?',
+  levelKept: 'Kept with the file, so the rule can be fixed',
+  levelNote: 'This file only. New commits to it run the rules again.',
+  differs: 'raised because it differs from the files with the same edit',
+  previous: 'Previous',
+  next: 'Next',
+  outside: 'Outside this selection',
+  onlySince: 'Only what changed since you looked. Pick another tab for the whole diff.',
+  notes: 'AI notes',
+  noNotes: 'No notes for this file yet.',
+  olderNotes: (commit: string): string => `Written for ${commit.slice(0, 7)}, an earlier commit.`,
+  noSummary: 'The summary has not been generated yet.',
+  whatBreaks: 'What could break because of the changes in this file?',
+  asking: 'Reading the code to answer…',
+  classifying: 'Its files are still being classified, so more of them may turn out to matter.',
+  viewedNext: 'Mark viewed, go to next',
+  viewed: 'Mark viewed',
+  unview: 'Mark not viewed',
+  allRead: 'All viewed',
+  goOn: (n: number, level: string): string => `Continue with ${n} ${level} ${n === 1 ? 'file' : 'files'}`,
+  allViewed: (comments: number): string => `All viewed, Approve now${comments === 0 ? '' : ` and send ${comments} ${comments === 1 ? 'comment' : 'comments'}`}`,
+  lastOne: 'Last one in this selection',
+  commentFile: 'Comment on this file',
+  approve: (platformName: string, commit: string, comments: number): string => `Approve on ${platformName} at ${commit.slice(0, 7)}${comments === 0 ? '' : ` and send ${comments} ${comments === 1 ? 'comment' : 'comments'}`}`,
+  requestChanges: 'Request changes',
+  commentPull: 'Comment on the pull request',
+  write: {
+    changes: 'What needs to change',
+    comment: 'Comment on the whole pull request',
+    split: 'Ask the author to split it, as a comment from you',
+    hand: 'Ask someone else to review, as a comment from you',
+  },
+  sendChanges: (platformName: string): string => `Request changes on ${platformName}`,
+  sendComment: (platformName: string): string => `Post comment on ${platformName}`,
+  changesWith: (n: number, fallback: string): string => `${n} ${n === 1 ? 'comment' : 'comments'} from your review will be sent with this. Leave the summary empty to send “${fallback}”`,
+  changesAlone: 'Write a summary, or comment on a line first.',
+  seeComments: 'See my comments on the lines.',
+  notSent: (sent: number, all: number): string => `${sent} of ${all} comments were sent, then the platform refused one. Your decision was not posted.`,
+  addToReview: 'Add to my review',
+  postNow: 'Post now',
+  inReview: 'You, in your review, not sent yet',
+  removeFromReview: 'Delete',
+  approveAnyway: 'Approve anyway',
+  keepReading: 'Keep reading',
+  goTo: (name: string): string => `Go to ${name}`,
+  matchingTest: 'Matching test',
+  noTest: 'No matching test',
+  noTestNote: 'No test file changed here has this file’s name, so check how it was tested.',
+  matchedByName: 'matched by file name.',
+  commentOn: (line: number, side: 'head' | 'base'): string => `Comment on ${side === 'head' ? 'new' : 'old'} line ${line}`,
+  oldDraft: (line: number, side: 'head' | 'base', commit: string): string => `Unfinished, written on ${side === 'head' ? 'new' : 'old'} line ${line} of ${commit.slice(0, 7)}. That line may be different now.`,
+  moveDraft: 'Move to a line',
+  movingDraft: 'Pick the line it belongs on now.',
+  discardDraft: 'Discard',
+  draftFileGone: (path: string): string => `${path} is no longer changed here.`,
+  otherComments: (n: number): string => `${n} ${n === 1 ? 'comment is' : 'comments are'} not on a line shown here. The full review has them.`,
 } as const;
 
 /** What a path rule found, in a few words. A rule not listed shows its own id. */
 const QUICK_RULES: Readonly<Record<string, string>> = {
   'R-LOCKFILE': 'lockfile',
-  'R-GENERATED': 'generated',
-  'R-COMMENT-ONLY': 'comments or whitespace only',
-  'R-RENAME-ONLY': 'renamed only',
-  'R-TEST': 'test',
+  'R-GENERATED': 'generated files',
+  'R-COMMENT-ONLY': 'comments or whitespace',
+  'R-RENAME-ONLY': 'renames',
+  'R-TEST': 'tests',
 };
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /** Why a pull request is in the lane: what the rules found, then what the platform reported. */
 export function quickReason(facts: PullFacts): string {
-  const found = facts.rules.map((r) => `${QUICK_RULES[r.id] ?? r.id} (${r.files})`);
-  const unmatched = facts.unmatched === 0 ? '' : ` No rule matched ${count(facts.unmatched, 'file', 'files')}.`;
-  return `${count(facts.files, 'file', 'files')}, +${facts.linesAdded} −${facts.linesRemoved}${found.length === 0 ? '' : `: ${found.join(', ')}`}.${unmatched} Checks passed, no open threads.`;
+  const kinds = facts.rules.map((r) => QUICK_RULES[r.id] ?? r.id);
+  const found = kinds.length === 0 ? '' : kinds.length === 1 ? kinds[0]! : `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}`;
+  const named = found === '' ? '' : `${found[0]!.toUpperCase()}${found.slice(1)}${facts.unmatched === 0 ? ' only' : ''}. `;
+  const unmatched = facts.unmatched === 0 ? '' : `No rule matched ${facts.unmatched === facts.files && facts.files === 1 ? 'its one file' : count(facts.unmatched, 'file', 'files')}. `;
+  return `${named}${unmatched}Checks passed, no open threads.`;
 }
 
 /** The rule for a pull request the reviewer already approved: their own decision, never a verdict of this tool. */

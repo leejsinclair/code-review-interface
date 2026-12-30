@@ -9,6 +9,7 @@ import type { ReviewAction } from '../../contracts/http.ts';
 import type { ReviewCapability } from '../../contracts/source-control-writer.ts';
 import { postReviewAction } from '../api.ts';
 import { decisionText, REVIEW_LABELS } from '../labels.ts';
+import { keepUnfinished, readSession } from '../state/view-state.ts';
 import { ReviewContext } from '../state/review-context.ts';
 import { useReviewDecision } from '../state/use-review-decision.ts';
 import { ActionNotice, failureOf, type ActionFailure } from './action-notice.tsx';
@@ -25,7 +26,12 @@ export function DecisionPanel(props: {
   const { sessionId, expectedHead } = props;
   const ctx = useContext(ReviewContext);
   const { state, error, warning, report, reload } = useReviewDecision(sessionId);
-  const [message, setMessage] = useState('');
+  const [message, setMessageState] = useState(() => readSession(sessionId).unfinished['decision'] ?? '');
+  const setMessage = (value: string): void => {
+    setMessageState(value);
+    keepUnfinished(sessionId, 'decision', value);
+  };
+  const panel = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ActionFailure | null>(null);
   const running = useRef(false);
@@ -45,6 +51,7 @@ export function DecisionPanel(props: {
       ctx.announce(done);
     } catch (e) {
       setFailure(failureOf(e));
+      panel.current?.scrollIntoView({ block: 'nearest' });
     } finally {
       running.current = false;
       setBusy(false);
@@ -55,9 +62,8 @@ export function DecisionPanel(props: {
   const cap = (key: keyof ReviewCapability): { allowed: boolean; reason?: string } => state?.capability[key] ?? { allowed: false, reason: 'Loading…' };
   const reasons = state === null ? [] : [...new Set((Object.keys(state.capability) as (keyof ReviewCapability)[]).filter((k) => !state.capability[k].allowed).map((k) => state.capability[k].reason ?? ''))].filter((r) => r !== '');
   const current = state?.decision ?? null;
-
   return (
-    <section class="decision-panel" data-testid="decision-panel" aria-labelledby="decision-heading">
+    <section ref={panel} class="decision-panel" data-testid="decision-panel" aria-labelledby="decision-heading">
       <h2 id="decision-heading">{REVIEW_LABELS.panelHeading}</h2>
       <p class="muted">{REVIEW_LABELS.panelNote}</p>
       <p data-testid="decision-state">

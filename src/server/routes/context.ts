@@ -24,7 +24,7 @@ import { clearRequestMemo } from '../../adapters/request-memo.ts';
 import type { NetworkFetch } from '../../adapters/read-only-http.ts';
 import { appDataPaths } from '../../appdata.ts';
 import { ConfigError, loadConfig, saveConfig, type Config, type RegisteredPlatforms } from '../../config.ts';
-import type { Platforms, PullFacts, PullGroup, QuickApprovalBody, QuickApprovalResult, RiskClass, SessionDetail, SessionSummary, SignIn, SnapshotDetail, Workspace as WireWorkspace } from '../../contracts/http.ts';
+import type { Platforms, PullFacts, PullGroup, QueueMark, QueueMarkBody, QueueMarkEntry, QuickApprovalBody, QuickApprovalResult, RiskClass, SessionDetail, SessionSummary, SignIn, SnapshotDetail, Workspace as WireWorkspace } from '../../contracts/http.ts';
 import { AdapterError, type PlatformId } from '../../contracts/shared.ts';
 import type { RepoRef } from '../../contracts/source-control.ts';
 import type { CredentialStore } from '../../credentials.ts';
@@ -83,7 +83,7 @@ export type ContextRouteDeps = {
   /** The last good pull request list per repository, shared with the review actions so an approval updates it. */
   pullCache?: PullCache;
   /** The highest risk class in a snapshot, for ordering Home's review queue; undefined when not classified. */
-  highestRisk?: (sessionId: string, snapshotId: string) => RiskClass | undefined;
+  classed?: (sessionId: string, snapshotId: string) => Pick<SessionSummary, 'highestRisk' | 'toRead' | 'untested'>;
   /** The review actions of a session, shared with the review-action routes; without it there is no quick approval. */
   actionsFor?: (sessionId: string) => Promise<ReviewActions>;
 };
@@ -97,6 +97,7 @@ export interface ContextReader {
   /** One group per matched repository, or the one named (Retry). */
   pulls(repository?: string, options?: { cached?: boolean }): Promise<PullGroup[]>;
   facts(repository: string): Promise<PullFacts[]>;
+  marks(): Promise<QueueMarkEntry[]>;
   sessions(): SessionSummary[];
   detail(sessionId: string): SessionDetail;
   snapshot(sessionId: string, snapshotId: string): SnapshotDetail;
@@ -111,6 +112,7 @@ export interface ContextWriter {
   cancelDiscovery(): Promise<{ wasRunning: boolean; workspace: WireWorkspace }>;
   start(repository: string, prNumber: number): Promise<{ created: boolean; detail: SessionDetail }>;
   approve(body: QuickApprovalBody): Promise<QuickApprovalResult>;
+  mark(body: QueueMarkBody): Promise<void>;
   open(sessionId: string): Promise<SessionDetail>;
   refresh(sessionId: string): Promise<SessionDetail>;
   close(sessionId: string): Promise<void>;
@@ -127,6 +129,23 @@ const SESSION_CODES = {
   confirmation_required: 'confirmation_required',
   repository_unavailable: 'repository_unavailable',
 } as const;
+
+function readMark(value: unknown): QueueMark {
+  const x = requireObject(value, 'mark', ['headCommit', 'place', 'until', 'asked']);
+  const mark: QueueMark = { headCommit: requireString(x, 'headCommit', { maxLength: 256, allowEmpty: true }) };
+  if (x['place'] !== undefined) mark.place = requireEnum(x, 'place', ['snoozed', 'important', 'info'] as const);
+  if (x['until'] !== undefined) {
+    const until = requireString(x, 'until', { maxLength: 64 });
+    if (mark.place !== 'snoozed' || Number.isNaN(Date.parse(until))) throw new HttpError('invalid_request', 'until must be a time, on a snoozed pull request.');
+    mark.until = until;
+  }
+  if (x['asked'] !== undefined) {
+    const asked = requireObject(x['asked'], 'asked', ['for', 'who']);
+    mark.asked = { for: requireEnum(asked, 'for', ['split', 'hand'] as const), who: requireString(asked, 'who', { maxLength: 256 }) };
+  }
+  if (mark.place === undefined && mark.asked === undefined) throw new HttpError('invalid_request', 'mark must say where the pull request goes or who was asked.');
+  return mark;
+}
 
 export function createContextRoutes(deps: ContextRouteDeps): RouteModule<Views> {
   const registered = configPlatforms();
@@ -201,7 +220,7 @@ export function createContextRoutes(deps: ContextRouteDeps): RouteModule<Views> 
     ...(deps.pullCache === undefined ? {} : { pullCache: deps.pullCache }),
     availability: (repo) => deps.workspace.availability(repo),
     pullRequestUrl,
-    ...(deps.highestRisk === undefined ? {} : { highestRisk: deps.highestRisk }),
+    ...(deps.classed === undefined ? {} : { classed: deps.classed }),
     onPlatformError: (error) => signIns.noteFailure(error),
     ...(deps.onSnapshotStored === undefined ? {} : { onSnapshotStored: deps.onSnapshotStored }),
     ...(deps.onSnapshot === undefined ? {} : { onSnapshot: deps.onSnapshot }),
@@ -266,6 +285,7 @@ export function createContextRoutes(deps: ContextRouteDeps): RouteModule<Views> 
       await requireSignedIn();
       return sessions.facts(repository);
     },
+    marks: async () => deps.store.listQueueMarks((await requireConfig()).workspace.platform),
     sessions: () => sessions.list(),
     detail: (id) => sessions.detail(id),
     snapshot: (id, snapshotId) => sessions.snapshot(id, snapshotId),
@@ -296,6 +316,9 @@ export function createContextRoutes(deps: ContextRouteDeps): RouteModule<Views> 
       const platform = (await requireConfig()).workspace.platform;
       await requireSignedIn();
       return sessions.start({ platform, id: repository }, prNumber);
+    },
+    async mark({ repository, prNumber, mark }) {
+      deps.store.setQueueMark({ repo: { platform: (await requireConfig()).workspace.platform, identifier: repository }, number: prNumber }, mark);
     },
     async approve({ repository, prNumber, expectedHead, requestId }) {
       const { actionsFor } = deps;
@@ -399,6 +422,17 @@ export function createContextRoutes(deps: ContextRouteDeps): RouteModule<Views> 
           const repository = ctx.query.get('repository');
           if (repository === null) throw new HttpError('invalid_request', 'repository is required.');
           return mapped(true, () => ctx.deps.reader.facts(repository));
+        },
+      },
+      { method: 'GET', pattern: '/api/pulls/marks', handler: (ctx) => mapped(false, () => ctx.deps.reader.marks()) },
+      {
+        // The reviewer's own list, on this computer: nothing is sent to the platform.
+        method: 'POST',
+        pattern: '/api/pulls/mark',
+        handler: async (ctx) => {
+          const body = requireObject(ctx.body, 'The request', ['repository', 'prNumber', 'mark']);
+          await mapped(false, () => write(ctx).mark({ repository: requireString(body, 'repository', { maxLength: 512 }), prNumber: requirePositiveInt(body, 'prNumber'), mark: body['mark'] === null ? null : readMark(body['mark']) }));
+          ctx.json({}, 200);
         },
       },
       {

@@ -1,8 +1,9 @@
 // Review store: the only data access in the workbench (research R5, constitution III.2).
 //
 // History is append-only: this module exposes `append*` writes and
-// `read*` / `list*` / `find*` reads, plus exactly two mutations: `upsertSessionStatus`
-// (the session's status cache, which is not history) and `deleteSession` (a whole
+// `read*` / `list*` / `find*` reads, plus exactly three mutations: `upsertSessionStatus`
+// (the session's status cache, which is not history), `setQueueMark` (where the
+// reviewer put a pull request in their own list, not history either) and `deleteSession` (a whole
 // session, in one transaction, through the session_deletion marker that the
 // schema's delete triggers require). The triggers in schema.sql enforce the same
 // rule for code that bypasses this module.
@@ -13,7 +14,7 @@
 // owners (stored prompt, stream chunk, claim) the input carries only the owner key.
 
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
-import type { LineRange, RiskClass } from '../contracts/http.ts';
+import type { LineRange, QueueMark, QueueMarkEntry, RiskClass } from '../contracts/http.ts';
 import type { PlatformId } from '../contracts/shared.ts';
 
 // ---------------------------------------------------------------------------
@@ -507,6 +508,9 @@ export interface ReviewStore {
 
   appendSession(session: ReviewSession): void;
   upsertSessionStatus(status: SessionStatus): void;
+  /** Replaces the mark of one pull request; null removes it. */
+  setQueueMark(pr: PrRef, mark: QueueMark | null): void;
+  listQueueMarks(platform: PlatformId): QueueMarkEntry[];
   appendSnapshot(snapshot: PrSnapshot): void;
   appendCommit(commit: Commit): void;
   appendChangedFile(file: ChangedFile): void;
@@ -971,6 +975,36 @@ export function createReviewStore(db: DatabaseSync): ReviewStore {
           lastOpenedAt: s.lastOpenedAt,
         },
       );
+    },
+
+    setQueueMark(pr, mark) {
+      const key = { platform: pr.repo.platform, repository: pr.repo.identifier.toLowerCase(), number: pr.number };
+      if (mark === null) {
+        run('DELETE FROM queue_mark WHERE platform = :platform AND repository = :repository AND number = :number', key);
+        return;
+      }
+      run(
+        `INSERT INTO queue_mark (platform, repository, number, head_commit, place, snoozed_until, asked_for, asked_who)
+         VALUES (:platform, :repository, :number, :head, :place, :until, :askedFor, :askedWho)
+         ON CONFLICT (platform, repository, number) DO UPDATE SET
+           head_commit = excluded.head_commit, place = excluded.place, snoozed_until = excluded.snoozed_until,
+           asked_for = excluded.asked_for, asked_who = excluded.asked_who`,
+        { ...key, head: mark.headCommit, place: mark.place ?? null, until: mark.until ?? null, askedFor: mark.asked?.for ?? null, askedWho: mark.asked?.who ?? null },
+      );
+    },
+
+    listQueueMarks(platform) {
+      return all('SELECT * FROM queue_mark WHERE platform = :platform', { platform }, (x): QueueMarkEntry => {
+        const [place, until, askedFor, askedWho] = [strOrNull(x['place']), strOrNull(x['snoozed_until']), strOrNull(x['asked_for']), strOrNull(x['asked_who'])];
+        return {
+          repository: str(x['repository']),
+          number: Number(x['number']),
+          headCommit: str(x['head_commit']),
+          ...(place === null ? {} : { place: place as NonNullable<QueueMark['place']> }),
+          ...(until === null ? {} : { until }),
+          ...(askedFor === null || askedWho === null ? {} : { asked: { for: askedFor as 'split' | 'hand', who: askedWho } }),
+        };
+      });
     },
 
     appendSnapshot(s) {

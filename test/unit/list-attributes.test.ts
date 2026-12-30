@@ -45,3 +45,14 @@ test('Bitbucket: labels are left out, and draft too when the row has none', asyn
     { draft: undefined, labels: undefined, fromFork: true },
   ]);
 });
+
+test('who was asked to review: people and teams where the list names them, left out where it does not', async () => {
+  const asked = (prs: PullRequestInfo[]) => prs.map(({ reviewers, reviewerTeams }) => ({ reviewers, reviewerTeams }));
+  const github = createGithubSourceControl(deps([{ number: 1, state: 'open', requested_reviewers: [{ login: 'lee' }], requested_teams: [{ name: 'Payments' }], head: { ref: 'a' }, base: { ref: 'main' } }]));
+  assert.deepEqual(asked(await github.listOpenPullRequests(repo('github'))), [{ reviewers: ['lee'], reviewerTeams: ['Payments'] }]);
+  const gitlab = createGitlabSourceControl(deps([{ iid: 1, state: 'opened', reviewers: [{ username: 'dana' }], source_project_id: 4, target_project_id: 4 }]), { baseUrl: 'http://gitlab.test' } as never);
+  assert.deepEqual(asked(await gitlab.listOpenPullRequests(repo('gitlab'))), [{ reviewers: ['dana'], reviewerTeams: undefined }]);
+  const side = { branch: { name: 'b' }, repository: { full_name: 'acme/widgets' }, commit: { hash: 'abc1234' } };
+  const bitbucket = createBitbucketCloudSourceControl(deps({ values: [{ id: 1, state: 'OPEN', source: side, destination: side }] }));
+  assert.deepEqual(asked(await bitbucket.listOpenPullRequests(repo('bitbucket-cloud'))), [{ reviewers: undefined, reviewerTeams: undefined }]);
+});

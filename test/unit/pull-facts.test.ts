@@ -2,11 +2,11 @@
 // the quick approvals lane. A gap always keeps it out (constitution V.1).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { PullFacts } from '../../src/contracts/http.ts';
+import type { PullFacts, RiskReport } from '../../src/contracts/http.ts';
 import { AdapterError } from '../../src/contracts/shared.ts';
 import type { PullRequestInfo, ReviewSignals, SourceControlProvider } from '../../src/contracts/source-control.ts';
 import { DEFAULT_LIMITS } from '../../src/core/limits.ts';
-import { createPullFacts } from '../../src/core/pull-facts.ts';
+import { createPullFacts, summariseReport } from '../../src/core/pull-facts.ts';
 import { quickVerdict } from '../../src/core/quick-approval.ts';
 import { rulesetFromText } from '../../src/core/risk/ruleset.ts';
 
@@ -46,11 +46,12 @@ test('a file no rule matched must be opened first', async () => {
   assert.deepEqual(quickVerdict(f, f.risk), { eligible: true, blocks: [], mustOpen: true });
 });
 
-test('a risky change is never a candidate, and nothing more is read about it', async () => {
+test('a risky change is never a candidate; what to read first is counted, and its checks are read too', async () => {
   const { sc, calls } = platform(change('src/auth/session.js'));
   const f = await reader().read(sc, repo, pr(1), DEFAULT_LIMITS);
   assert.equal(f.risk, 'critical');
-  assert.deepEqual(calls, ['diff 1']);
+  assert.deepEqual(f.toRead, { must: { files: 1, lines: 2 }, should: { files: 0, lines: 0 } });
+  assert.deepEqual(calls, ['diff 1', 'signals 1']);
   assert.equal(quickVerdict(f, f.risk).eligible, false);
 });
 
@@ -58,6 +59,7 @@ test('without the diff the paths can show a risk but never clear one', async () 
   const refused = new AdapterError('unavailable', 'code');
   const risky = await reader().read(platform(refused, { files: [{ path: 'src/auth/session.js' }] }).sc, repo, pr(1), DEFAULT_LIMITS);
   assert.equal(risky.risk, 'critical');
+  assert.equal(risky.toRead, undefined, 'a count that may be too low is not given');
   const plain = await reader().read(platform(refused, { files: [{ path: 'package-lock.json' }] }).sc, repo, pr(1), DEFAULT_LIMITS);
   assert.equal(plain.risk, undefined);
   assert.match(plain.unclassified ?? '', /only their names/);
@@ -130,4 +132,23 @@ test('each gap or bad signal alone keeps it out and says so', () => {
     assert.match(v.blocks[0]!, says);
   }
   assert.equal(quickVerdict(base, 'elevated').eligible, false, 'a class raised in the session wins');
+});
+
+test('an open review counts its files by the class in force, not by the rules alone', () => {
+  const file = (path: string, ruleClass: string, effectiveClass: string) => ({ path, ruleClass, assessedClass: ruleClass, effectiveClass });
+  const report = { counts: { critical: 1, elevated: 1, normal: 0, low: 1 }, files: [file('a', 'normal', 'critical'), file('b', 'elevated', 'elevated'), file('c', 'critical', 'low')] } as unknown as RiskReport;
+  const line = (path: string, additions: number, deletions: number) => ({ path, status: 'modified', patch: null, additions, deletions });
+  const lines = [line('a', 3, 1), line('b', 5, 0), line('c', 90, 0)];
+  assert.deepEqual(summariseReport(report, lines), { highestRisk: 'critical', toRead: { must: { files: 1, lines: 4 }, should: { files: 1, lines: 5 } } });
+  assert.deepEqual(summariseReport(null, lines), {});
+});
+
+test('what is new since the reviewer had it is counted, and read again when they catch up', async () => {
+  const { sc, calls } = platform(change('src/a.js') + change('src/b.js'));
+  const r = reader();
+  const before = [{ path: 'src/a.js', status: 'modified', patch: '@@ -1 +1 @@\n-const a = 1;\n+const a = 9;', additions: 1, deletions: 1 }];
+  const seen = { headCommit: 'b'.repeat(40), files: () => before };
+  assert.deepEqual((await r.read(sc, repo, pr(1), DEFAULT_LIMITS, { seen })).since, { files: 2, lines: 4 });
+  assert.equal((await r.read(sc, repo, pr(1), DEFAULT_LIMITS, { seen: { ...seen, headCommit: 'a'.repeat(40) } })).since, undefined);
+  assert.equal(calls.filter((c) => c === 'diff 1').length, 2);
 });

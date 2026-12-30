@@ -23,7 +23,7 @@ test('demo seed is idempotent and clean removes only its own subgroup and users'
     assert.equal(kinds('project'), projects.length);
     assert.equal(kinds('merge_request'), projects.reduce((n, p) => n + p.mergeRequests.length, 0));
     assert.equal(kinds('issue'), 1);
-    assert.equal(kinds('user'), 2);
+    assert.equal(kinds('user'), demoUsers().length);
     for (const line of first.filter((l) => l.kind === 'merge_request')) assert.ok(line.purpose.length > 0, `${line.key} has its purpose`);
     assert.ok(first.some((l) => l.status === 'created'));
 

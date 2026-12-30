@@ -2,11 +2,13 @@
 // when replying is allowed; Edit and Delete only on a comment this tool posted (`editable`, decided by the server).
 // Delete is one click. An outdated comment is marked, never hidden.
 
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import { postReviewAction } from '../api.ts';
 import { REVIEW_LABELS } from '../labels.ts';
 import { ActionNotice, failureOf, type ActionFailure } from './action-notice.tsx';
 import { commentsOf, type CommentThreadView } from '../state/use-review-comments.ts';
+import { editDraftKey, replyDraftKey } from '../state/reading.ts';
+import { readSession } from '../state/view-state.ts';
 import { CommentBox } from './comment-box.tsx';
 
 const when = (iso: string): string => iso.replace('T', ' ').replace(/\.\d+Z$/, 'Z');
@@ -18,12 +20,16 @@ export function CommentThread(props: {
   thread: CommentThreadView;
   /** Why replying is not possible (the reviewer cannot review); absent when it is. */
   disabledReason?: string;
+  /** Keeps an unfinished reply or edit in this tab, and opens it again (spec 011, FR-009). */
+  keepDrafts?: boolean;
   /** Called after any change, so the caller re-reads the comments. */
   onChanged: () => void;
 }) {
   const { sessionId, expectedHead, thread, onChanged } = props;
-  const [replying, setReplying] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
+  const kept = useRef(props.keepDrafts === true ? readSession(sessionId).unfinished : {}).current;
+  const [replying, setReplying] = useState(replyDraftKey(thread.threadId) in kept);
+  const [editing, setEditing] = useState<string | null>(() => commentsOf(thread).find((c) => c.editable && editDraftKey(c.id) in kept)?.id ?? null);
+  const draft = (key: string) => (props.keepDrafts === true ? { draftKey: key, quiet: key in kept } : {});
   const [failure, setFailure] = useState<ActionFailure | null>(null);
 
   const remove = async (id: string): Promise<void> => {
@@ -54,6 +60,7 @@ export function CommentThread(props: {
               sessionId={sessionId}
               expectedHead={expectedHead}
               initialText={c.body}
+              {...draft(editDraftKey(c.id))}
               submitLabel="Save comment"
               build={(text) => ({ kind: 'comment', destination: 'edit', commentId: c.id, body: text })}
               onPosted={() => (setEditing(null), onChanged())}
@@ -80,6 +87,7 @@ export function CommentThread(props: {
           sessionId={sessionId}
           expectedHead={expectedHead}
           inputLabel="Reply"
+          {...draft(replyDraftKey(thread.threadId))}
           build={(text) => ({ kind: 'comment', destination: 'reply', threadId: thread.threadId, body: text })}
           onPosted={() => (setReplying(false), onChanged())}
           onCancel={() => setReplying(false)}

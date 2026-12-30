@@ -30,8 +30,9 @@ test('no HTML injection (SC-008)', () => {
 // the platform (dashboard "Approved by you"), never a verdict from this tool about the PR (FR-016).
 // Feature 005 adds the reviewer's own decision text ("You approved on <commit>"), also labelled as theirs.
 // The dashboard filter "Hide pull requests I approved" is the same kind: it is about the reviewer's own approvals.
+// Home's digest line and its button that clears the reviewer's own approved rows use the same word.
 // Feature 009 adds the triage rule for a pull request the reviewer already approved, and the sentence that states it.
-const OWN_APPROVAL_STRINGS = new Set(["'Approved by you'", "'Approved'", "'You approved'", "'Hide pull requests I approved'", "'Approved by you, waiting to merge'", "'You approved it and nothing new has arrived.'", "'You approved it. The platform cannot tell whether commits followed.'", "'T-APPROVED'"]);
+const OWN_APPROVAL_STRINGS = new Set(["'Approved by you'", "'Approved'", "'You approved'", "'Hide pull requests I approved'", "'Approved by you, waiting to merge'", "'You approved it and nothing new has arrived.'", "'You approved it. The platform cannot tell whether commits followed.'", "'T-APPROVED'", "'approved by you'", '`Clear ${n} approved`']);
 
 test('no interface string says ready, safe or approved (SC-007)', () => {
   const word = /\b(ready|safe|approved)\b/i;

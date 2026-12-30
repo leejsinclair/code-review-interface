@@ -1,18 +1,13 @@
 <!--
 Sync Impact Report (scratch; remove before commit)
-Version change: 2.0.0 -> 3.0.0 (MAJOR: a safeguard is removed)
+Version change: 3.0.0 -> 4.0.0 (MAJOR: two principles are redefined)
 Modified principles:
-  - II.4 Every platform write: separate preview-and-confirm step replaced by one deliberate
-    click on a control naming the action and destination; request carries the viewed head
-    commit and the server refuses it if the head moved; record also keeps the exact body.
-  - X.11 SourceControlWriter: confirmation token requirement removed. Allowlist, X.5,
-    lazy write scope and tests unchanged.
-Added sections: Amendment 3.0.0 note (footer)
-Removed sections: none
-Templates checked: .specify/templates/{plan,spec,tasks,checklist}-template.md read the
-  constitution at run time; no rule text copied, no change needed.
-Docs: ADR 0003 updated. README.md line 5 and MVP/MVP.md (1.3 and line 34 "Read-only by
-  default") still say the product only reads; deferred to feature 005 task T038.
+  - VII.1 How long a pull request has waited for a review may be shown in the reviewer's own
+    queue. Timing, scoring or ranking a person stays forbidden.
+  - VIII.3 A read adapter may send one fixed, read-only query by POST where the platform has
+    no GET endpoint for a fact.
+Docs: ADR 0004 added; ADR 0003 points to it. specs/009, 010 updated.
+Templates checked: no rule text copied, no change needed.
 Deferred TODOs: none
 -->
 
@@ -122,10 +117,12 @@ mandatory; SHOULD rules may be departed from only with a recorded justification.
 ### VII. No Developer-Level Metrics
 
 - **VII.1** The product MUST NOT derive, store or display any metric that scores, ranks or
-  times an individual, including review duration, time spent waiting on a person and defect
-  counts per person. Ordering a reviewer's own queue by attributes of the pull requests
-  (age, size, risk class, whether the reviewer was asked to review) is allowed and MUST show
-  its reasons.
+  times an individual, including review duration and defect counts per person. Ordering a
+  reviewer's own queue by attributes of the pull requests (age, size, risk class, whether the
+  reviewer was asked to review, and how long the pull request has waited for a review) is
+  allowed and MUST show its reasons. That wait MUST be worked out from the pull request's own
+  events on each read; it MUST NOT be stored, added up, compared between people, or shown as
+  the time a named person took.
   *Rationale:* per-person metrics turn a review aid into a surveillance tool and change
   behaviour for the worse.
 - **VII.2** Actor names on dispositions and history exist for audit only and MUST NOT be
@@ -153,6 +150,9 @@ mandatory; SHOULD rules may be departed from only with a recorded justification.
   II.1 and II.4 MUST go only through a separate `SourceControlWriter` contract, implemented
   per platform in its adapter, with its own method and endpoint allowlist and its own
   contract-test suite. The read adapters MUST NOT share a write-capable client with it.
+  Read adapters use GET. Where a platform serves a fact only through a query endpoint that
+  takes POST, an adapter MAY send it one constant `query` document with variables; the read
+  layer MUST refuse any other document before the network is touched.
   *Rationale:* keeping writes out of the read path means a bug in reading can never write,
   and every write has one place to audit (see II.1).
 
@@ -313,7 +313,7 @@ mandatory; SHOULD rules may be departed from only with a recorded justification.
 - **G.4** A violation of a NON-NEGOTIABLE principle cannot be justified; it can only be
   removed from the feature or permitted by amending the constitution.
 
-**Version**: 3.0.0 | **Ratified**: 2026-11-07 | **Last Amended**: 2026-11-10
+**Version**: 4.0.0 | **Ratified**: 2026-11-07 | **Last Amended**: 2026-12-30
 
 **Amendment 2.0.0 (2026-11-10, ADR 0003)**: MAJOR, because II.1 and VIII.3 are redefined.
 Adds II.4, X.11 and XI.5; clarifies II.2 (the reviewer's own approval is a fact, not a
@@ -327,3 +327,9 @@ that carries the viewed head commit, which the server checks. X.11 no longer req
 confirmation token. Rationale: the reviewer asked for comments and decisions to post
 immediately; the action-named button, the head-commit check, the allowlist and the
 append-only record remain.
+
+**Amendment 4.0.0 (2026-12-30, ADR 0004)**: MAJOR, because VII.1 and VIII.3 are redefined.
+VII.1 lets the reviewer's own queue show how long a pull request has waited for a review.
+VIII.3 lets a read adapter send one fixed read-only query by POST. Rationale: the tested
+triage design moves long-waiting pull requests to Urgent, and GitHub says whether a review
+thread is resolved only through its query endpoint.
