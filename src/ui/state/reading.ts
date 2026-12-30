@@ -69,12 +69,24 @@ export function allFlaggedViewed(groups: readonly ReadingGroup[], report: RiskRe
   return flagged.length === 0 ? !left(groups) : !left(flagged) && (!assessing(report) || !left(groups));
 }
 
-/** Where unfinished text on a diff line is kept (view-state.ts `unfinished`). */
-export type LineDraft = { side: 'head' | 'base'; line: number; path: string };
-export const lineDraftKey = (d: LineDraft): string => `line:${d.side}:${d.line}:${d.path}`;
+/** Where unfinished text on a diff line is kept (view-state.ts `unfinished`): a line means nothing without its commit. */
+export type LineDraft = { side: 'head' | 'base'; line: number; commit: string; path: string };
+export const lineDraftKey = (d: LineDraft): string => `line:${d.side}:${d.line}:${d.commit}:${d.path}`;
 export function readLineDraft(key: string): LineDraft | null {
-  const m = /^line:(head|base):(\d+):(.+)$/s.exec(key);
-  return m === null ? null : { side: m[1] as LineDraft['side'], line: Number(m[2]), path: m[3]! };
+  const m = /^line:(head|base):(\d+):([^:]*):(.+)$/s.exec(key);
+  return m === null ? null : { side: m[1] as LineDraft['side'], line: Number(m[2]), commit: m[3]!, path: m[4]! };
+}
+export const replyDraftKey = (threadId: string): string => `reply:${threadId}`;
+export const editDraftKey = (commentId: string): string => `edit:${commentId}`;
+
+/** The file of each unfinished comment: line comments, and replies to and edits of the comments that still exist. */
+export function unfinishedPaths(keys: readonly string[], comments: readonly { id: string; threadId: string; anchor?: { path: string } | null | undefined }[]): { path: string }[] {
+  return keys.flatMap((key) => {
+    const line = readLineDraft(key);
+    if (line !== null) return [{ path: line.path }];
+    const about = comments.find((c) => (key === replyDraftKey(c.threadId) || key === editDraftKey(c.id)) && c.anchor != null);
+    return about?.anchor == null ? [] : [{ path: about.anchor.path }];
+  });
 }
 
 export type Gaps = { texts: string[]; first?: string };
@@ -82,7 +94,7 @@ const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 
 const names = (files: readonly { path: string }[]): string => `${files.slice(0, 3).map((f) => base(f.path)).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}`;
 
 /** What an approval now would pass over, and the file to go to first; null when there is nothing to say. */
-export function approvalGaps(groups: readonly ReadingGroup[], report: RiskReport | null, viewed: ReadonlySet<string>, drafts: readonly LineDraft[]): Gaps | null {
+export function approvalGaps(groups: readonly ReadingGroup[], report: RiskReport | null, viewed: ReadonlySet<string>, drafts: readonly { path: string }[]): Gaps | null {
   const texts: string[] = [];
   const unread = (id: ReadingId): ChangedFile[] => groups.find((g) => g.id === id)?.files.filter((f) => !viewed.has(f.path)) ?? [];
   const must = unread('must');

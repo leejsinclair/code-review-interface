@@ -14,11 +14,12 @@ import { SessionQueue } from '../components/session-queue.tsx';
 import { PullReview } from '../components/pull-review.tsx';
 import { toggleId, TriageList } from '../components/triage-list.tsx';
 import type { Decided } from '../components/decision-panel.tsx';
+import { sameCommit } from '../../core/commits.ts';
 import { ACTION_LABELS, DASHBOARD_LABELS, PR_FLAG_LABELS, TRIAGE_LABELS, homeEmptyState, openOnPlatform } from '../labels.ts';
 import { groupId, groupPullsByIssue } from '../state/issue-groups.ts';
 import { ageDays, isStale, STALE_DAYS } from '../state/pull-buckets.ts';
 import { pullKey } from '../state/review-queue.ts';
-import { buildTriage, type TriageRow } from '../state/triage.ts';
+import { buildTriage, type HeldRow, type TriageRow } from '../state/triage.ts';
 import { readDashboard, writeDashboard } from '../state/view-state.ts';
 
 const open = (sessionId: string): void => {
@@ -109,7 +110,7 @@ export function HomeScreen() {
   const [quickFailures, setQuickFailures] = useState<ReadonlyMap<string, ActionFailure>>(new Map());
   const [quickKept, setQuickKept] = useState<ReadonlySet<string>>(new Set());
   /** The open row, as it was placed when it was opened. */
-  const [held, setHeld] = useState<TriageRow | null>(null);
+  const [held, setHeld] = useState<HeldRow | null>(null);
   const factsRun = useRef(0);
   const now = useRef(Date.now()).current;
   const restored = useRef(false);
@@ -292,20 +293,22 @@ export function HomeScreen() {
     });
     reloadSessions();
   };
-  const onSessionChanged = (pr: PullSummary, sessionId: string): void => {
-    if (pr.sessionId !== sessionId) changePull(pr, (p) => ({ ...p, sessionId }));
+  const onSessionChanged = (pr: PullSummary, sessionId: string, head: string | undefined): void => {
+    changePull(pr, (p) => ({ ...p, sessionId, ...(head === undefined || sameCommit(p.headCommit ?? '', head) ? {} : { headCommit: head }) }));
     reloadSessions();
   };
+  /** The server takes a decision only on the current head, so its commit is news to a list read before a push. */
   const onDecided = (row: TriageRow, decided: Decided): void =>
     applyDecision(
       row.pull,
-      decided.kind === 'withdrawn' ? {} : { ...(decided.kind === 'approved' ? { approvedByMe: true } : { changesRequestedByMe: true }), decisionCommit: decided.commit },
+      decided.kind === 'withdrawn' ? {} : { ...(decided.kind === 'approved' ? { approvedByMe: true } : { changesRequestedByMe: true }), decisionCommit: decided.commit, ...(sameCommit(row.pull.headCommit ?? '', decided.commit) ? {} : { headCommit: decided.commit }) },
       row.tier === 'quick' && decided.kind === 'approved',
     );
+  const openKey = held === null ? null : pullKey(held.row.pull.repository, held.row.pull.number);
   /** Closing lets the row move; focus follows it, or goes to the list when it is out of sight. */
   const toggleRow = (row: TriageRow): void => {
-    const isOpen = held !== null && pullKey(held.pull.repository, held.pull.number) === pullKey(row.pull.repository, row.pull.number);
-    setHeld(isOpen ? null : row);
+    const isOpen = openKey === pullKey(row.pull.repository, row.pull.number);
+    setHeld(isOpen ? null : { row, index: triage?.tiers.find((t) => t.id === row.tier)?.rows.indexOf(row) ?? 0 });
     setTimeout(() => {
       const button = document.getElementById(toggleId(row.pull)) ?? document.getElementById('home-pulls');
       button?.focus();
@@ -504,9 +507,9 @@ export function HomeScreen() {
               writeDashboard({ expandedTiers: next });
             }}
             platformLabel={pullPlatformLabel}
-            open={held === null ? null : pullKey(held.pull.repository, held.pull.number)}
+            open={openKey}
             onToggle={toggleRow}
-            expanded={(row) => <PullReview pull={row.pull} platformName={pullPlatformName} onChanged={(id) => onSessionChanged(row.pull, id)} onDecided={(d) => onDecided(row, d)} />}
+            expanded={(row) => <PullReview pull={row.pull} platformName={pullPlatformName} onChanged={(id, head) => onSessionChanged(row.pull, id, head)} onDecided={(d) => onDecided(row, d)} />}
           />
         )}
         {!byPriority && issueGroups.map((g) => {

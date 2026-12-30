@@ -157,19 +157,59 @@ test('a wrong Critical is corrected there: the file moves group and the full rev
   assert.match((await id(page, 'overview').textContent()) ?? '', /Overrides in effect: 1/);
 });
 
-test('new commits: nothing posts on the old one, and viewed marks start again', async (t) => {
+test('new commits: nothing posts on the old one, marks start again, and an old draft waits to be moved', async (t) => {
   const { b, page, platform, open } = await setup(t);
   await open();
+  await id(page, 'review-file').getByTestId('diff-line-head-2').getByRole('button').click();
+  await id(page, 'comment-input').fill('Hash this.');
   await readMust(page);
   await b.bench.pushHead({ 'src/auth/login.js': 'export const login = () => true;\n' });
   await id(page, 'approve-now').click();
+  await id(page, 'approve-anyway').click();
   await id(page, 'review-out-of-date').waitFor();
   assert.deepEqual(platform.writes, []);
-  await row(page).getByTestId('open-review').click();
-  await row(page).getByTestId('open-review').click();
   await id(page, 'refresh-button').click();
   await page.waitForFunction(() => /0 of 2 viewed/.test(document.querySelector('[data-testid="reading-must"]')?.textContent ?? ''));
   assert.equal(await id(page, 'approve-now').count(), 0);
+
+  const old = id(page, 'old-draft');
+  assert.match((await old.textContent()) ?? '', /written on new line 2 of [0-9a-f]{7}.*Hash this\./);
+  assert.equal(await id(page, 'comment-box').count(), 0, 'it is not ready to post on the new line 2');
+  await id(page, 'old-draft-move').click();
+  await id(page, 'review-file').getByTestId('diff-line-head-1').getByRole('button').click();
+  assert.equal(await id(page, 'comment-input').inputValue(), 'Hash this.');
+  assert.equal(await old.count(), 0);
+  await id(page, 'comment-cancel').click();
+
+  // The list learns the new head, so an approval of it leaves the row finished.
+  await id(page, 'decision-approve').click();
+  await id(page, 'approve-anyway').click();
+  await row(page).getByTestId('pr-approved').waitFor();
+  assert.equal(await row(page).locator('[data-kind="new-commits"]').count(), 0);
+  await row(page).getByTestId('open-review').click();
+  await row(page).waitFor({ state: 'detached' });
+});
+
+test('an unfinished reply is kept, and Approve names it', async (t) => {
+  const { page, platform, open } = await setup(t);
+  await open();
+  const show = async () => {
+    await id(page, 'reading-rest').getByRole('button').first().click();
+    await id(page, 'reading-file-src/app.js').click();
+  };
+  await show();
+  await id(page, 'review-file').getByTestId('diff-line-head-45').getByRole('button').click();
+  await id(page, 'comment-input').fill('Why?');
+  await id(page, 'comment-submit').click();
+  await id(page, 'comment-reply').click();
+  await id(page, 'comment-input').fill('Half a thought');
+  await row(page).getByTestId('open-review').click();
+  await open();
+  await show();
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-testid="comment-thread"] textarea')?.value === 'Half a thought');
+  await id(page, 'decision-approve').click();
+  assert.match((await id(page, 'approve-check').textContent()) ?? '', /1 unfinished comment will not be posted, on app\.js\./);
+  assert.deepEqual(platform.writes, ['POST /pulls/1/comments']);
 });
 
 test('a filter does not take the open row away, and the keyboard moves through the lines', async (t) => {

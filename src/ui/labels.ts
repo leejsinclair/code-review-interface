@@ -139,7 +139,11 @@ export const EXPANDED_LABELS = {
   noTestNote: 'No test file changed here has this file’s name, so check how it was tested.',
   matchedByName: 'Matched by file name only.',
   commentOn: (line: number, side: 'head' | 'base'): string => `Comment on ${side === 'head' ? 'new' : 'old'} line ${line}`,
-  lineGone: 'This line is not in the diff any more, so the platform may refuse the comment.',
+  oldDraft: (line: number, side: 'head' | 'base', commit: string): string => `Unfinished, written on ${side === 'head' ? 'new' : 'old'} line ${line} of ${commit.slice(0, 7)}. That line may be different now.`,
+  moveDraft: 'Move to a line',
+  movingDraft: 'Pick the line it belongs on now.',
+  discardDraft: 'Discard',
+  draftFileGone: (path: string): string => `${path} is no longer changed here.`,
   otherComments: (n: number): string => `${n} ${n === 1 ? 'comment is' : 'comments are'} not on a line shown here. The full review has them.`,
 } as const;
 

@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { PullSummary, SessionDetail, SnapshotDetail } from '../../contracts/http.ts';
 import { createSession, getSnapshot, refreshSession } from '../api.ts';
 import { ACTION_LABELS, EXPANDED_LABELS } from '../labels.ts';
-import { allFlaggedViewed, approvalGaps, nextUnread, readingGroups, readLineDraft, type LineDraft, type ReadingId } from '../state/reading.ts';
+import { allFlaggedViewed, approvalGaps, lineDraftKey, nextUnread, readingGroups, readLineDraft, unfinishedPaths, type LineDraft, type ReadingId } from '../state/reading.ts';
 import { ReviewContext } from '../state/review-context.ts';
 import { buildRoute } from '../state/routes.ts';
 import { useFileView } from '../state/use-file-view.ts';
@@ -14,17 +14,17 @@ import { useLiveSession } from '../state/use-live-session.ts';
 import { useReviewComments } from '../state/use-review-comments.ts';
 import { useReviewDecision } from '../state/use-review-decision.ts';
 import { useRisk } from '../state/use-risk.ts';
-import { readSession } from '../state/view-state.ts';
+import { keepUnfinished, readSession } from '../state/view-state.ts';
 import { AsyncRegion } from './async-region.tsx';
 import { DecisionPanel, type ApprovalCheck, type Decided } from './decision-panel.tsx';
 import { LiveBanner } from './live-banner.tsx';
-import { ReviewFile } from './review-file.tsx';
+import { OldDraft, ReviewFile } from './review-file.tsx';
 import { SummariesProvider } from './summaries.tsx';
 
 type Shared = {
   platformName: string;
-  /** The session is open, or its commit or classes changed: the list reads it again. */
-  onChanged: (sessionId: string) => void;
+  /** The session is open, or its commit or classes changed: the list reads it again. `head` is given when it was just read from the platform. */
+  onChanged: (sessionId: string, head?: string) => void;
   onDecided: (decided: Decided) => void;
 };
 const reasonOf = (e: unknown): string => (e instanceof Error ? e.message : 'The review could not be opened.');
@@ -34,6 +34,7 @@ const base = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 export function PullReview(props: Shared & { pull: PullSummary }) {
   const { pull } = props;
   const [sessionId, setSessionId] = useState<string | null>(pull.sessionId ?? null);
+  const created = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -41,7 +42,11 @@ export function PullReview(props: Shared & { pull: PullSummary }) {
     let live = true;
     setError(null);
     createSession(pull.repository, pull.number).then(
-      (d) => live && setSessionId(d.sessionId),
+      (d) => {
+        if (!live) return;
+        created.current = true;
+        setSessionId(d.sessionId);
+      },
       (e: unknown) => live && setError(reasonOf(e)),
     );
     return () => {
@@ -50,17 +55,21 @@ export function PullReview(props: Shared & { pull: PullSummary }) {
   }, [attempt]);
   if (error !== null) return <AsyncRegion region="pull-review" label="the review" state="failed" reason={error} retry={() => setAttempt((n) => n + 1)} />;
   if (sessionId === null) return <AsyncRegion region="pull-review" label="the review" state="loading" />;
-  return <OpenSession {...props} sessionId={sessionId} />;
+  return <OpenSession {...props} sessionId={sessionId} created={created.current} />;
 }
 
-function OpenSession(props: Shared & { sessionId: string }) {
+function OpenSession(props: Shared & { sessionId: string; created: boolean }) {
   const { sessionId } = props;
   const { detail, setDetail, gone, error, fail, live, reconnect, value } = useLiveSession(sessionId);
   const [busy, setBusy] = useState(false);
   const latest = detail?.snapshots.at(-1);
-  // Once open, and again after new commits are loaded.
+  // Once open, and again after new commits are loaded. A snapshot kept from an earlier visit can be older than the
+  // list, so only one taken while the row is open says what the head is.
+  const fresh = useRef(props.created);
   useEffect(() => {
-    if (latest !== undefined) props.onChanged(sessionId);
+    if (latest === undefined) return;
+    props.onChanged(sessionId, fresh.current ? latest.headCommit : undefined);
+    fresh.current = true;
   }, [latest?.snapshotId]);
 
   if (gone) return <p class="notice" data-testid="session-unavailable">This session is no longer available; it may have been deleted. Close the row and open it again.</p>;
@@ -76,8 +85,8 @@ function OpenSession(props: Shared & { sessionId: string }) {
         <p class="row pull-review-head">
           <a href={buildRoute({ name: 'overview', sessionId })} data-testid="open-full-review">{EXPANDED_LABELS.fullReview}</a>
           {latest !== undefined && <span class="muted">{`Head ${latest.headCommit.slice(0, 7)}`}</span>}
-          {detail.headMoved && !detail.readOnly && (
-            <button type="button" data-testid="refresh-button" disabled={busy} onClick={refresh}>{ACTION_LABELS.newCommitsRefresh}</button>
+          {!detail.readOnly && detail.repositoryAvailable && (
+            <button type="button" data-testid="refresh-button" disabled={busy} onClick={refresh}>{detail.headMoved ? ACTION_LABELS.newCommitsRefresh : 'Refresh'}</button>
           )}
         </p>
         {error !== null && <p class="error" role="alert">{error}</p>}
@@ -121,6 +130,8 @@ function Reading(props: Shared & { sessionId: string; detail: SessionDetail; sna
   const comments = useReviewComments(sessionId);
   const decision = useReviewDecision(sessionId).state;
   const [picked, setPicked] = useState<string | null>(null);
+  /** Unfinished comments on files these commits no longer change: no file here can show them. */
+  const [stranded, setStranded] = useState<readonly LineDraft[]>(() => Object.keys(readSession(sessionId).unfinished).flatMap((k) => readLineDraft(k) ?? []).filter((d) => !snapshot.files.some((f) => f.path === d.path)));
   const [opened, setOpened] = useState<Partial<Record<ReadingId, boolean>>>({});
   const approve = useRef<(() => void) | null>(null);
   const moved = useRef(false);
@@ -158,9 +169,8 @@ function Reading(props: Shared & { sessionId: string; detail: SessionDetail; sna
     toggleViewed(picked);
     if (follow && !viewed.has(picked)) setPicked(next.path);
   };
-  const drafts = (): LineDraft[] => Object.keys(readSession(sessionId).unfinished).flatMap((k) => readLineDraft(k) ?? []);
   const check = (): ApprovalCheck | null => {
-    const gaps = approvalGaps(groups, risk.report, viewed, drafts());
+    const gaps = approvalGaps(groups, risk.report, viewed, unfinishedPaths(Object.keys(readSession(sessionId).unfinished), comments.comments));
     if (gaps === null) return null;
     const { first: path } = gaps;
     return { texts: gaps.texts, ...(path === undefined || !snapshot.files.some((f) => f.path === path) ? {} : { go: { label: EXPANDED_LABELS.goTo(base(path)), run: () => goTo(path) } }) };
@@ -241,6 +251,18 @@ function Reading(props: Shared & { sessionId: string; detail: SessionDetail; sna
         </div>
       </div>
       {comments.error !== null && <p class="error" role="alert">{comments.error}</p>}
+      {stranded.map((d) => (
+        <OldDraft
+          key={lineDraftKey(d)}
+          sessionId={sessionId}
+          draft={d}
+          note={EXPANDED_LABELS.draftFileGone(d.path)}
+          onDiscard={() => {
+            keepUnfinished(sessionId, lineDraftKey(d), '');
+            setStranded((s) => s.filter((x) => x !== d));
+          }}
+        />
+      ))}
       {elsewhere > 0 && <p class="muted" data-testid="other-comments">{EXPANDED_LABELS.otherComments(elsewhere)}</p>}
       <DecisionPanel
         sessionId={sessionId}

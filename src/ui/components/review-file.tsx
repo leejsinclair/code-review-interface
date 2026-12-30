@@ -1,6 +1,7 @@
 // One file of an open row on Home (specs/011-expanded-view): why it has its class, a way to correct that class, the
 // diff with comments on its lines, and the matching test beside a Critical file. All code is text.
 
+import type { ComponentChildren } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ChangedFile, DiffLine, FileDiff, ReviewDecisionState, SnapshotDetail } from '../../contracts/http.ts';
 import { getFileDiff } from '../api.ts';
@@ -11,7 +12,7 @@ import { riskMarks, type RiskMark } from '../state/risk-links.ts';
 import { lineNumber, move, type Cursor, type Direction } from '../state/selection.ts';
 import { commentsOf, threadsOf, type CommentThreadView, type ReviewCommentsHook } from '../state/use-review-comments.ts';
 import type { RiskState } from '../state/use-risk.ts';
-import { readSession } from '../state/view-state.ts';
+import { keepUnfinished, readSession } from '../state/view-state.ts';
 import { AsyncRegion } from './async-region.tsx';
 import { CommentBox } from './comment-box.tsx';
 import { CommentThread } from './comment-thread.tsx';
@@ -62,7 +63,10 @@ export function ReviewFile(props: { sessionId: string; snapshot: SnapshotDetail;
   const marks = useMemo(() => (riskFile === undefined ? new Map<string, RiskMark>() : riskMarks(riskFile)), [riskFile]);
   // Boxes left unfinished on this file open again with their text.
   const kept = useRef(Object.keys(readSession(sessionId).unfinished).flatMap((k) => readLineDraft(k) ?? []).filter((d) => d.path === path));
-  const [boxes, setBoxes] = useState<readonly LineDraft[]>(kept.current);
+  const [boxes, setBoxes] = useState<readonly LineDraft[]>(kept.current.filter((d) => d.commit === head));
+  // Text written on a line of another commit is never put on this one's line by itself: the reviewer moves it.
+  const [old, setOld] = useState<readonly LineDraft[]>(kept.current.filter((d) => d.commit !== head));
+  const [moving, setMoving] = useState<LineDraft | null>(null);
   const [cursor, setCursor] = useState<Cursor | null>(null);
   const focusCursor = useRef(false);
   const lines = useRef<HTMLDivElement>(null);
@@ -80,13 +84,27 @@ export function ReviewFile(props: { sessionId: string; snapshot: SnapshotDetail;
   const at: Cursor | null = cursor ?? (firstLine !== undefined ? { side: 'head', line: firstLine.newLine! } : firstOld !== undefined ? { side: 'base', line: firstOld.oldLine! } : null);
   const canComment = decision?.capability.line_comment.allowed === true;
   const closeBox = (d: LineDraft): void => setBoxes((b) => b.filter((x) => !same(x, d)));
+  const dropOld = (d: LineDraft): void => {
+    keepUnfinished(sessionId, lineDraftKey(d), '');
+    setOld((o) => o.filter((x) => !same(x, d)));
+    setMoving(null);
+  };
   const pick = (side: LineDraft['side'], line: number): void => {
     setCursor({ side, line });
     if (!canComment) {
       ctx.announce(decision?.capability.line_comment.reason ?? 'Commenting is not available.');
       return;
     }
-    const d = { side, line, path };
+    const d = { side, line, commit: head, path };
+    if (moving !== null) {
+      const { unfinished } = readSession(sessionId);
+      if (unfinished[lineDraftKey(d)] !== undefined || boxes.some((x) => same(x, d))) {
+        ctx.announce('That line already has an unfinished comment. Pick another.');
+        return;
+      }
+      keepUnfinished(sessionId, lineDraftKey(d), unfinished[lineDraftKey(moving)] ?? '');
+      dropOld(moving);
+    }
     setBoxes((b) => (b.some((x) => same(x, d)) ? b : [...b, d]));
   };
   const onKeyDown = (e: KeyboardEvent): void => {
@@ -106,7 +124,6 @@ export function ReviewFile(props: { sessionId: string; snapshot: SnapshotDetail;
   }
   const shows = (side: LineDraft['side'], line: number): boolean => rows.some((r) => lineNumber(r, side) === line);
   const lostThreads = diff === null ? [] : [...threadsAt].filter(([key]) => !shows(key.startsWith('head') ? 'head' : 'base', Number(key.split(':')[1]))).flatMap(([, list]) => list);
-  const lostBoxes = diff === null ? [] : boxes.filter((d) => !shows(d.side, d.line));
 
   const box = (d: LineDraft) => (
     <CommentBox
@@ -139,6 +156,7 @@ export function ReviewFile(props: { sessionId: string; snapshot: SnapshotDetail;
       sessionId={sessionId}
       expectedHead={head}
       thread={t}
+      keepDrafts
       {...(decision?.capability.reply.allowed === false ? { disabledReason: decision.capability.reply.reason ?? REVIEW_LABELS.outOfDate } : {})}
       onChanged={() => void comments.reload()}
     />
@@ -194,13 +212,17 @@ export function ReviewFile(props: { sessionId: string; snapshot: SnapshotDetail;
           <FileExplanation sessionId={sessionId} path={path} />
         </details>
       </header>
-      {(lostThreads.length > 0 || lostBoxes.length > 0) && (
-        <div data-testid="comments-off-diff">
-          {lostThreads.map(thread)}
-          {lostBoxes.length > 0 && <p class="muted">{EXPANDED_LABELS.lineGone}</p>}
-          {lostBoxes.map(box)}
-        </div>
-      )}
+      {lostThreads.length > 0 && <div data-testid="comments-off-diff">{lostThreads.map(thread)}</div>}
+      {old.map((d) => (
+        <OldDraft key={lineDraftKey(d)} sessionId={sessionId} draft={d} onDiscard={() => dropOld(d)}>
+          {canComment && rows.length > 0 && (
+            <button type="button" data-testid="old-draft-move" aria-pressed={moving !== null && same(moving, d)} onClick={() => setMoving(moving !== null && same(moving, d) ? null : d)}>
+              {EXPANDED_LABELS.moveDraft}
+            </button>
+          )}
+          {moving !== null && same(moving, d) && <span role="status">{EXPANDED_LABELS.movingDraft}</span>}
+        </OldDraft>
+      ))}
       <div class="review-panes" data-test={isMust ? 'true' : undefined}>
         {why !== null ? (
           <p class="muted" data-testid={`skipped-file-${path}`}>{why}</p>
@@ -226,6 +248,23 @@ export function ReviewFile(props: { sessionId: string; snapshot: SnapshotDetail;
         {isMust && <MatchingTest sessionId={sessionId} snapshotId={snapshot.snapshotId} tests={matchingTests(path, snapshot.files)} />}
       </div>
     </article>
+  );
+}
+
+/** Unfinished text written on another commit: shown as it was, to move or discard, never ready to post. */
+export function OldDraft(props: { sessionId: string; draft: LineDraft; note?: string; onDiscard: () => void; children?: ComponentChildren }) {
+  const { draft } = props;
+  return (
+    <div class="comment-box" data-testid="old-draft">
+      <p class="muted">{`${props.note === undefined ? '' : `${props.note} `}${EXPANDED_LABELS.oldDraft(draft.line, draft.side, draft.commit)}`}</p>
+      <p class="comment-body">{readSession(props.sessionId).unfinished[lineDraftKey(draft)] ?? ''}</p>
+      <div class="comment-actions">
+        {props.children}
+        <button type="button" data-testid="old-draft-discard" onClick={props.onDiscard}>
+          {EXPANDED_LABELS.discardDraft}
+        </button>
+      </div>
+    </div>
   );
 }
 

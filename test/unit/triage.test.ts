@@ -161,12 +161,17 @@ test('a file no rule matched needs a session at this commit', () => {
 test('an open row keeps its tier, reasons and place while its class, decision and commits stay current (spec 011)', () => {
   const pulls = [pull(1), pull(2), pull(3)];
   const before = buildTriage(pulls, [], NOW).tiers.find((t) => t.id === 'important')!.rows;
-  const held = before[1]!;
-  assert.equal(held.pull.number, 2);
+  const row = before[1]!;
+  const held = { row, index: 1 };
+  assert.equal(row.pull.number, 2);
   const decided = pulls.map((p) => (p.number === 2 ? { ...p, approvedByMe: true, decisionCommit: HEAD } : p));
   const sessions = [session(2, { highestRisk: 'critical' })];
   const after = buildTriage(decided, sessions, NOW, { held }).tiers.find((t) => t.id === 'important')!.rows;
   assert.deepEqual(after.map((r) => r.pull.number), [1, 2, 3]);
-  assert.deepEqual([after[1]!.reasons, after[1]!.risk, after[1]!.pull.approvedByMe], [held.reasons, 'critical', true]);
+  assert.deepEqual([after[1]!.reasons, after[1]!.risk, after[1]!.pull.approvedByMe], [row.reasons, 'critical', true]);
+  const riskier = buildTriage(decided, [...sessions, session(3, { highestRisk: 'critical' })], NOW, { held }).tiers.find((t) => t.id === 'important')!.rows;
+  assert.deepEqual(riskier.map((r) => r.pull.number), [3, 2, 1], 'the others sort around it');
+  const alone = buildTriage([pull(2)], [], NOW, { held: { row, index: 5 } }).tiers.find((t) => t.id === 'important')!.rows;
+  assert.deepEqual(alone.map((r) => r.pull.number), [2]);
   assert.equal(buildTriage(decided, sessions, NOW).tiers.find((t) => t.id === 'info')!.rows[0]!.pull.number, 2, 'closed, it goes where it belongs');
 });

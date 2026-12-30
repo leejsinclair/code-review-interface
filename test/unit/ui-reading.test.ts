@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ChangedFile, RiskClass, RiskReport } from '../../src/contracts/http.ts';
-import { allFlaggedViewed, approvalGaps, lineDraftKey, matchingTests, nextUnread, readingGroups, readLineDraft } from '../../src/ui/state/reading.ts';
+import { allFlaggedViewed, approvalGaps, lineDraftKey, matchingTests, nextUnread, readingGroups, readLineDraft, replyDraftKey, editDraftKey, unfinishedPaths } from '../../src/ui/state/reading.ts';
 
 const file = (path: string): ChangedFile => ({ path, status: 'modified', linesAdded: 3, linesRemoved: 1, binary: false });
 const report = (classes: Record<string, RiskClass>, ai: RiskReport['ai']['state'] = 'completed'): RiskReport =>
@@ -63,5 +63,12 @@ test('approving names what was not read, and where to go first', () => {
   assert.equal(gaps(on('b.ts'), elevated), null);
   assert.match(gaps(on(), null)!.texts[0]!, /not classified/);
   assert.match(gaps(on('b.ts', 'c.ts', 'd.ts'), report(CLASSES, 'pending'))!.texts[0]!, /still assessing/);
-  assert.deepEqual(gaps(on('c.ts', 'd.ts'), report(CLASSES), [lineDraftKey({ side: 'head', line: 4, path: 'src/x:1.ts' })]), { texts: ['1 unfinished comment will not be posted, on x:1.ts.'], first: 'src/x:1.ts' });
+  assert.deepEqual(gaps(on('c.ts', 'd.ts'), report(CLASSES), [lineDraftKey({ side: 'head', line: 4, commit: 'abc', path: 'src/x:1.ts' })]), { texts: ['1 unfinished comment will not be posted, on x:1.ts.'], first: 'src/x:1.ts' });
+});
+
+test('unfinished comments are found by file: lines, replies and edits, but not on a comment that is gone', () => {
+  const line = { side: 'base', line: 7, commit: 'a'.repeat(40), path: 'src/a:b.ts' } as const;
+  assert.deepEqual(readLineDraft(lineDraftKey(line)), line);
+  const comments = [{ id: 'c1', threadId: 't1', anchor: { path: 'x.ts' } }, { id: 'c2', threadId: 't2', anchor: null }];
+  assert.deepEqual(unfinishedPaths(['decision', lineDraftKey(line), replyDraftKey('t1'), editDraftKey('c1'), replyDraftKey('t2'), editDraftKey('gone')], comments), [{ path: 'src/a:b.ts' }, { path: 'x.ts' }, { path: 'x.ts' }]);
 });

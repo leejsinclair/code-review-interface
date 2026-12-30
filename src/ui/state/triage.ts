@@ -28,13 +28,16 @@ export type TriageRow = {
   mustOpen?: boolean;
 };
 
+/** A row as it was when it was opened, and its slot in its tier. */
+export type HeldRow = { row: TriageRow; index: number };
+
 export type TriageExtras = {
   /** By `pullKey`; a pull request without an entry has not been read yet. */
   facts?: ReadonlyMap<string, PullFacts>;
   /** Keys the reviewer approved in the lane and has not cleared: they keep their place. */
   kept?: ReadonlySet<string>;
   /** The row that is open: it keeps the tier, reasons and place it had, while its class and flags stay current (spec 011, FR-002). */
-  held?: TriageRow | null;
+  held?: HeldRow | null;
 };
 
 export type Triage = {
@@ -141,24 +144,27 @@ export function buildTriage(pulls: readonly PullSummary[], sessions: readonly Se
     const key = branchKey(p.repository, p.targetBranch);
     byTarget.set(key, [...(byTarget.get(key) ?? []), p]);
   }
-  const isHeld = (pr: PullSummary): boolean => extras.held != null && pullKey(extras.held.pull.repository, extras.held.pull.number) === pullKey(pr.repository, pr.number);
-  let heldNow: TriageRow | undefined;
-  const rows = pulls.map((pr) => {
+  const { held } = extras;
+  const heldKey = held == null ? null : pullKey(held.row.pull.repository, held.row.pull.number);
+  let open: TriageRow | undefined;
+  const rows = pulls.flatMap((pr) => {
     const stackedOn = pr.fromFork === true ? [] : (byTarget.get(branchKey(pr.repository, pr.sourceBranch)) ?? []).filter((p) => p.number !== pr.number);
     const key = pullKey(pr.repository, pr.number);
     const placed = placeRow(pr, bySession.get(key), stackedOn, now, extras.facts?.get(key), extras.kept?.has(key) === true);
-    if (extras.held == null || !isHeld(pr)) return placed;
-    heldNow = placed;
-    return { ...extras.held, pull: pr };
+    if (held == null || heldKey !== key) return [placed];
+    const { risk: _risk, ...rest } = held.row;
+    open = { ...rest, pull: pr, newCommits: placed.newCommits, ...(placed.risk === undefined ? {} : { risk: placed.risk }) };
+    return [];
   });
-  // Sorted by what the held row was, shown with what it is: its class and new commits are current.
-  const current = (row: TriageRow): TriageRow => {
-    if (heldNow === undefined || !isHeld(row.pull)) return row;
-    const { risk: _risk, ...rest } = row;
-    return { ...rest, newCommits: heldNow.newCommits, ...(heldNow.risk === undefined ? {} : { risk: heldNow.risk }) };
+  /** Puts the open row back in its slot, on its own side of the "quiet" heading, however the others were sorted. */
+  const withOpen = (id: TierId, sorted: TriageRow[]): TriageRow[] => {
+    if (open === undefined || held == null || open.tier !== id) return sorted;
+    const onTime = sorted.filter((r) => !r.late).length;
+    const at = open.late ? Math.max(held.index, onTime) : Math.min(held.index, onTime);
+    return [...sorted.slice(0, at), open, ...sorted.slice(at)];
   };
   return {
-    tiers: (['urgent', 'quick', 'important', 'info'] as const).map((id) => ({ id, rows: rows.filter((r) => r.tier === id).sort(compare).map(current) })),
+    tiers: (['urgent', 'quick', 'important', 'info'] as const).map((id) => ({ id, rows: withOpen(id, rows.filter((r) => r.tier === id).sort(compare)) })),
     labelsMissing: pulls.some((p) => p.labels === undefined),
   };
 }

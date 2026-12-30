@@ -179,7 +179,9 @@ export function TriageList(
         const open = tiersOpen.includes(t.id);
         const shown = open || filter !== null ? t.rows : t.rows.filter((r, i) => i < FIRST_ROWS[t.id] || isOpen(r));
         const more = t.rows.length - FIRST_ROWS[t.id];
-        const lateFrom = shown.findIndex((r) => r.late);
+        // Two fixed places, so an open row is never rebuilt because rows of the other kind came or went.
+        const onTime = shown.filter((r) => !r.late);
+        const late = shown.filter((r) => r.late);
         const rows = (list: readonly TriageRow[]) => (
           <ul class="list" data-testid="pr-list">
             {list.map((row) => (
@@ -196,15 +198,9 @@ export function TriageList(
             {t.id === 'quick' && lane.reading && <p class="muted" role="status" data-testid="quick-reading">{QUICK_LABELS.reading}</p>}
             {t.id === 'quick' && lane.failed.length > 0 && <p class="muted" data-testid="quick-failed">{QUICK_LABELS.failed(lane.failed)}</p>}
             {t.rows.length === 0 && !(t.id === 'quick' && lane.reading) && <p class="muted">{TRIAGE_LABELS.empty[t.id]}</p>}
-            {lateFrom === -1 ? (
-              shown.length > 0 && rows(shown)
-            ) : (
-              <>
-                {lateFrom > 0 && rows(shown.slice(0, lateFrom))}
-                <h4 data-testid="triage-late">{TRIAGE_LABELS.late}</h4>
-                {rows(shown.slice(lateFrom))}
-              </>
-            )}
+            {onTime.length > 0 && rows(onTime)}
+            {late.length > 0 && <h4 data-testid="triage-late">{TRIAGE_LABELS.late}</h4>}
+            {late.length > 0 && rows(late)}
             {t.id === 'quick' && lane.kept.size > 0 && (
               <button type="button" data-testid="quick-clear" onClick={lane.onClear}>
                 {QUICK_LABELS.clear}

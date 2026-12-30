@@ -34,10 +34,10 @@ A lead opens an Important pull request in the list, reads the files that matter 
 - **FR-003** Files MUST be grouped as Must read (Critical), Should read (Elevated) and The rest, each with its count, viewed count and changed lines. The rest MUST start closed when another group has files.
 - **FR-004** A Critical file MUST show its matching test's change, or say that there is none.
 - **FR-005** While files are unclassified the view MUST say so and MUST NOT offer "All viewed".
-- **FR-006** Every write MUST carry the commit on screen, and be refused by the server when the head moved (II.4). When the head has moved the view MUST offer to load the new commits.
+- **FR-006** Every write MUST carry the commit on screen, and be refused by the server when the head moved (II.4). When the head has moved the view MUST offer to load the new commits; refreshing MUST be possible at any time.
 - **FR-007** Viewed marks MUST count only for the commit they were made on, here and in the Files view.
 - **FR-008** Approve MUST ask again in the cases of scenario 5, listing each. The safer choice MUST take the focus.
-- **FR-009** Unfinished comments and messages MUST be kept in the tab until posted or cancelled, and MUST NOT be sent anywhere.
+- **FR-009** Unfinished comments, replies, edits and messages MUST be kept in the tab until posted or cancelled, and MUST NOT be sent anywhere. A line comment written on another commit MUST NOT be placed on the current one by itself: the view shows it with its old line, to move or discard.
 - **FR-010** A file whose content is not shown (binary, too large) MUST say why.
 - **FR-011** Closing a row MUST return focus to it, or to the list when it has moved.
 
