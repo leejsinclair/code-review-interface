@@ -43,7 +43,9 @@ import { createPullFacts } from './pull-facts.ts';
 import { rulesetFromText, type Ruleset } from './risk/ruleset.ts';
 import { decisionFields, type PullCache } from './pull-cache.ts';
 import { collectReferences, type CollectedReference } from './references.ts';
+import { findRepeats } from './repeats.ts';
 import { sameHandle } from './review-actions.ts';
+import { changedSince } from './since.ts';
 
 /** One repository's environment (R13): its adapters and the matched clone found under the base folder. */
 export type SessionEnvironment = {
@@ -72,7 +74,7 @@ export type SessionsDeps = {
   /** The pull request's page on the configured platform, or undefined when it cannot be built now. */
   pullRequestUrl?: (repo: RepoRef, prNumber: number) => string | undefined;
   /** The highest risk class in a snapshot, or undefined when its files are not classified yet. Never throws. */
-  classed?: (sessionId: string, snapshotId: string) => Pick<SessionSummary, 'highestRisk' | 'toRead'>;
+  classed?: (sessionId: string, snapshotId: string) => Pick<SessionSummary, 'highestRisk' | 'toRead' | 'untested'>;
   /** A snapshot and its changed files were just stored, with or without a workspace (rule-based risk classes, RR-1). */
   onSnapshotStored?: (sessionId: string, snapshotId: string) => void;
   /** A snapshot with an isolated workspace was taken (its summaries can be queued). */
@@ -564,7 +566,11 @@ export function createSessions(deps: SessionsDeps): Sessions {
       const repo = (deps.matched?.() ?? []).find((r) => r.id.toLowerCase() === repository.toLowerCase());
       if (repo === undefined) throw new SessionError('not_found', 'No such repository under the base folder.');
       const env = await deps.environmentFor(repo);
-      return pullFacts.readAll(env.sourceControl, repo, await env.sourceControl.listOpenPullRequests(repo), env.limits);
+      return pullFacts.readAll(env.sourceControl, repo, await env.sourceControl.listOpenPullRequests(repo), env.limits, (number) => {
+        const session = sessionFor(env.repository, number);
+        const last = session === null ? undefined : store.listSnapshots(session.id).at(-1);
+        return last === undefined ? undefined : { headCommit: last.headCommit, files: () => store.listChangedFiles(last.id) };
+      });
     },
 
     async factsNow(repo, prNumber) {
@@ -580,17 +586,30 @@ export function createSessions(deps: SessionsDeps): Sessions {
     snapshot(sessionId, snapshotId) {
       const s = store.readSnapshot(snapshotId);
       if (s === null || s.sessionId !== sessionId) throw new SessionError('not_found', 'No such snapshot.');
-      const files = store.listChangedFiles(snapshotId).map((f): WireChangedFile => {
+      const stored = store.listChangedFiles(snapshotId);
+      const repeats = findRepeats(stored);
+      const commits = store.listCommits(snapshotId);
+      const before = store.listSnapshots(sessionId).filter((x) => x.seq < s.seq && x.headCommit !== s.headCommit).at(-1);
+      const since = before === undefined ? undefined : changedSince(store.listChangedFiles(before.id), stored);
+      const files = stored.map((f): WireChangedFile => {
         const out: WireChangedFile = { path: f.path, status: f.status, linesAdded: f.additions, linesRemoved: f.deletions, binary: f.binary };
         if (f.oldPath !== null) out.previousPath = f.oldPath;
         if (f.language !== null) out.language = f.language;
         const skipped = skipReason(f.excludedReason);
         if (skipped !== undefined) out.skipped = skipped;
+        const repeat = repeats.get(f.path);
+        if (repeat !== undefined) out.repeats = repeat;
+        const fresh = since?.files.get(f.path);
+        if (fresh !== undefined) out.since = fresh;
         return out;
       });
+      // A rebase or force push leaves no telling how many commits are new.
+      const at = (sha: string | undefined): number => commits.findIndex((c) => c.sha === sha);
+      const [then, now] = [at(before?.headCommit), at(s.headCommit)];
       return {
         ...snapshotSummary(s),
-        commits: store.listCommits(snapshotId).map((c) => ({ sha: c.sha, message: c.message, author: c.authorName, authoredAt: c.committedAt })),
+        ...(before === undefined || since === undefined ? {} : { since: { headCommit: before.headCommit, takenAt: before.takenAt, commits: then === -1 || now === -1 ? null : Math.abs(now - then), gone: since.gone } }),
+        commits: commits.map((c) => ({ sha: c.sha, message: c.message, author: c.authorName, authoredAt: c.committedAt })),
         files,
         skippedFiles: readSkippedFiles(store, snapshotId),
       };

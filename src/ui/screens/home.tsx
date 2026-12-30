@@ -15,7 +15,7 @@ import { IconButton } from '../components/icon-button.tsx';
 import { SessionQueue } from '../components/session-queue.tsx';
 import { PullReview } from '../components/pull-review.tsx';
 import { toggleId, TriageList } from '../components/triage-list.tsx';
-import type { Decided } from '../components/decision-panel.tsx';
+import type { Decided } from '../components/review-actions.tsx';
 import { sameCommit } from '../../core/commits.ts';
 import { ACTION_LABELS, DASHBOARD_LABELS, PR_FLAG_LABELS, QUEUE_SUMMARY_LABELS, TRIAGE_LABELS, homeEmptyState, openOnPlatform } from '../labels.ts';
 import { groupId, groupPullsByIssue } from '../state/issue-groups.ts';
@@ -120,6 +120,8 @@ export function HomeScreen() {
   const [held, setHeld] = useState<HeldRow | null>(null);
   const factsRun = useRef(0);
   const filterBox = useRef<HTMLInputElement>(null);
+  /** What the open review does for a key. */
+  const reviewKeys = useRef<Record<string, (() => void) | undefined>>({});
   const now = useRef(Date.now()).current;
   const restored = useRef(false);
 
@@ -601,7 +603,7 @@ export function HomeScreen() {
             platformLabel={pullPlatformLabel}
             open={openKey}
             onToggle={toggleRow}
-            expanded={(row) => <PullReview pull={row.pull} platformName={pullPlatformName} onChanged={(id, head) => onSessionChanged(row.pull, id, head)} onDecided={(d) => onDecided(row, d)} />}
+            expanded={(row) => <PullReview row={row} keys={reviewKeys} onAsked={() => undefined} platformName={pullPlatformName} onChanged={(id, head) => onSessionChanged(row.pull, id, head)} onDecided={(d) => onDecided(row, d)} />}
           />
         )}
         {!byPriority && issueGroups.map((g) => {

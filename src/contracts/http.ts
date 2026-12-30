@@ -240,6 +240,8 @@ export type PullFacts = {
   files: number;
   linesAdded: number;
   linesRemoved: number;
+  /** What changed since the commit of the reviewer's session, when the head moved past it. */
+  since?: { files: number; lines: number };
   /** What the rules class Critical and Elevated. Absent when the changed lines could not be read. */
   toRead?: ToRead;
   /** Rules that applied, with the number of files each applied to. */
@@ -293,6 +295,8 @@ export type SessionSummary = {
   highestRisk?: RiskClass;
   /** The same files counted: with the AI's view and the reviewer's overrides, where the list only has the rules. */
   toRead?: ToRead;
+  /** Acceptance criteria that its last check against the spec found no test for. */
+  untested?: number;
 };
 
 export type IssueOrigin = 'branch' | 'title' | 'description';
@@ -371,9 +375,15 @@ export type ChangedFile = {
   binary: boolean;
   language?: string;
   skipped?: SkipReason;
+  /** The same edit is made in this many files; they share `set`. `differs`: this one has that edit and more. */
+  repeats?: { set: number; files: number; differs?: true };
+  /** This file's change is not what it was at `SnapshotDetail.since`: its lines that are new since, and how many went. */
+  since?: { lines: { side: Side; line: number }[]; dropped: number; isNew?: true };
 };
 
 export type SnapshotDetail = SnapshotSummary & {
+  /** The snapshot the reviewer had before this one, when its commit differs. `gone`: files no longer changed. */
+  since?: { headCommit: string; takenAt: string; commits: number | null; gone: string[] };
   commits: CommitSummary[];
   /** In diff order. */
   files: ChangedFile[];

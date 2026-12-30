@@ -18,6 +18,8 @@ test('a held response is loading, a failed one offers Retry, and Retry recovers'
   });
 
   await page.reload();
+  // Home keeps them behind a line while the pull requests are listed.
+  await page.getByTestId('sessions-toggle').click();
   const sessions = page.getByTestId('async-sessions');
   await sessions.waitFor();
   assert.equal(await sessions.getAttribute('data-state'), 'loading');

@@ -51,7 +51,7 @@ test('write then read round-trips under the right key', () => {
 test('stored JSON holds only allowlisted keys', () => {
   writeSession('a', { draft: 'x', password: 'secret', token: 't' } as any);
   const raw = JSON.parse(store.data.get('prwb:view:a')!);
-  const allowed = new Set(['v', 'draft', 'category', 'answerFor', 'scope', 'scroll', 'lastDiffPath', 'fileListCollapsed', 'fileOrder', 'riskScope', 'viewed', 'viewedHead', 'unfinished']);
+  const allowed = new Set(['v', 'draft', 'category', 'answerFor', 'scope', 'scroll', 'lastDiffPath', 'fileListCollapsed', 'fileOrder', 'riskScope', 'viewed', 'viewedHead', 'unfinished', 'review']);
   for (const k of Object.keys(raw)) assert.ok(allowed.has(k), k);
   assert.equal(raw.v, 1);
   writeDashboard({ text: 'q', token: 'z' } as any);

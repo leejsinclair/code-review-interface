@@ -37,6 +37,8 @@ export type SessionViewState = {
   viewedHead?: string;
   /** Unfinished comments and messages by where they belong ('decision', or 'line path:side:start-end'), in this tab only. */
   unfinished: Record<string, string>;
+  /** Line comments the reviewer added to their review, by line, sent with their decision; in this tab only. */
+  review: Record<string, string>;
 };
 
 export type DashboardViewState = {
@@ -150,7 +152,7 @@ function capScroll(s: Record<string, number>): Record<string, number> {
 }
 
 function defaultsSession(): SessionViewState {
-  return { draft: '', category: 'what', answerFor: 'technical', scope: { type: 'pr' }, scroll: {}, fileOrder: 'risk', riskScope: 'auto', viewed: [], unfinished: {} };
+  return { draft: '', category: 'what', answerFor: 'technical', scope: { type: 'pr' }, scroll: {}, fileOrder: 'risk', riskScope: 'auto', viewed: [], unfinished: {}, review: {} };
 }
 
 function parseSession(x: unknown): SessionViewState {
@@ -166,6 +168,7 @@ function parseSession(x: unknown): SessionViewState {
     riskScope: cleanRiskScope(x.riskScope),
     viewed: cleanViewed(x.viewed),
     unfinished: cleanUnfinished(x.unfinished),
+    review: cleanUnfinished(x.review),
   };
   if (isStr(x.viewedHead)) out.viewedHead = x.viewedHead;
   if (isStr(x.lastDiffPath)) out.lastDiffPath = x.lastDiffPath;
@@ -199,14 +202,30 @@ export function writeSession(id: string, patch: Partial<SessionViewState>): void
     viewed: 'viewed' in patch ? patch.viewed : cur.viewed,
     viewedHead: 'viewedHead' in patch ? patch.viewedHead : cur.viewedHead,
     unfinished: 'unfinished' in patch ? patch.unfinished : cur.unfinished,
+    review: 'review' in patch ? patch.review : cur.review,
   });
   save(sessionKey(id), { v: 1, ...merged });
+  const kept = (s: SessionViewState): string => [...Object.keys(s.unfinished), '\n', ...Object.keys(s.review)].join('\n');
+  if (kept(cur) !== kept(merged)) for (const tell of [...watchers]) tell();
+}
+
+const watchers = new Set<() => void>();
+/** Calls back when an unfinished comment or one in the review appears or goes, not on each keystroke. Returns the way to stop. */
+export function watchComments(tell: () => void): () => void {
+  watchers.add(tell);
+  return () => void watchers.delete(tell);
 }
 
 /** Keeps unfinished text under its key; empty text forgets it. */
 export function keepUnfinished(id: string, key: string, text: string): void {
   const { [key]: _old, ...rest } = readSession(id).unfinished;
   writeSession(id, { unfinished: text.trim() === '' ? rest : { ...rest, [key]: text } });
+}
+
+/** Puts a line comment in the review, or takes it out when `text` is null. */
+export function keepInReview(id: string, key: string, text: string | null): void {
+  const { [key]: _old, ...rest } = readSession(id).review;
+  writeSession(id, { review: text === null ? rest : { ...rest, [key]: text } });
 }
 
 export function clearSession(id: string): void {

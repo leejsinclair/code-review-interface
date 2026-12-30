@@ -73,6 +73,9 @@ export function SummariesProvider(props: { sessionId: string; detail: SessionDet
   return <SummaryContext.Provider value={{ summary, provider, error, loading, retry: () => setAttempt((n) => n + 1) }}>{props.children}</SummaryContext.Provider>;
 }
 
+/** The summary's claims, for a view that lays them out itself. */
+export const useSummary = (): Summary | null => useContext(SummaryContext).summary;
+
 /** One file's explanation, disclosed from the file list (FR-025). */
 export function FileExplanation(props: { sessionId: string; path: string }) {
   const { summary } = useContext(SummaryContext);

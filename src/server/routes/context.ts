@@ -83,7 +83,7 @@ export type ContextRouteDeps = {
   /** The last good pull request list per repository, shared with the review actions so an approval updates it. */
   pullCache?: PullCache;
   /** The highest risk class in a snapshot, for ordering Home's review queue; undefined when not classified. */
-  classed?: (sessionId: string, snapshotId: string) => Pick<SessionSummary, 'highestRisk' | 'toRead'>;
+  classed?: (sessionId: string, snapshotId: string) => Pick<SessionSummary, 'highestRisk' | 'toRead' | 'untested'>;
   /** The review actions of a session, shared with the review-action routes; without it there is no quick approval. */
   actionsFor?: (sessionId: string) => Promise<ReviewActions>;
 };

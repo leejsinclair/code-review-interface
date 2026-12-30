@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PullFacts, PullSummary, SessionSummary } from '../../src/contracts/http.ts';
 import { buildTriage, quietText, workingDaysBetween, type TierId } from '../../src/ui/state/triage.ts';
+import { pullKey } from '../../src/ui/state/review-queue.ts';
 
 // 2026-11-10 is a Tuesday. Local times, because weekends are the reviewer's own.
 const at = (day: number, hour = 12): number => new Date(2026, 10, day, hour).getTime();
@@ -176,4 +177,28 @@ test('an open row keeps its tier and place while its class, decision and commits
   const alone = buildTriage([pull(2)], [], NOW, { held: { row, index: 5 } }).tiers.find((t) => t.id === 'important')!.rows;
   assert.deepEqual(alone.map((r) => r.pull.number), [2]);
   assert.equal(buildTriage(decided, sessions, NOW).tiers.find((t) => t.id === 'info')!.rows[0]!.pull.number, 2, 'closed, it goes where it belongs');
+});
+
+const factsOf = (extra: Partial<PullFacts> = {}): PullFacts => ({ number: 1, headCommit: HEAD, risk: 'low', files: 1, linesAdded: 2, linesRemoved: 0, rules: [{ id: 'R-LOCKFILE', files: 1 }], unmatched: 0, signals: { checks: 'passed', threads: 'none', changesRequested: false }, ...extra });
+const rowWith = (pr: PullSummary, facts: PullFacts, sessions: SessionSummary[] = []) => buildTriage([pr], sessions, NOW, { facts: new Map([[pullKey('ws/a', 1), facts]]) }).tiers.flatMap((t) => t.rows)[0]!;
+
+test('T-REPLY: a reply to the reviewer that then went quiet is Urgent, with what waits on something', () => {
+  const answered = factsOf({ signals: { checks: 'passed', threads: 'open', changesRequested: false, repliedToMe: true } });
+  const row = rowWith(pull(1, { updatedAt: new Date(2026, 9, 30).toISOString() }), answered);
+  assert.deepEqual([row.tier, row.late, row.reasons.map((r) => r.rule)], ['urgent', false, ['T-REPLY']]);
+  assert.equal(rowWith(pull(1), answered).tier, 'important', 'a reply an hour ago is not late');
+});
+
+test('T-SPEC: a criterion with no test shown keeps a pull request out of the quick lane, for the commit that was checked', () => {
+  const opened = session(1, { highestRisk: 'low', untested: 2 });
+  assert.equal(rowWith(pull(1), factsOf()).tier, 'quick');
+  const row = rowWith(pull(1), factsOf(), [opened]);
+  assert.deepEqual([row.tier, row.reasons[0]], ['important', { rule: 'T-SPEC', text: '2 acceptance criteria have no test shown.' }]);
+  assert.ok(!rowWith(pull(1), factsOf(), [{ ...opened, latestHeadCommit: MOVED }]).reasons.some((r) => r.rule === 'T-SPEC'));
+});
+
+test('what changed since the last look is counted only when commits followed it', () => {
+  const facts = factsOf({ since: { files: 2, lines: 3 } });
+  assert.deepEqual(rowWith(pull(1), facts, [session(1, { latestHeadCommit: MOVED })]).since, { files: 2, lines: 3 });
+  assert.equal(rowWith(pull(1), facts, [session(1)]).since, undefined);
 });

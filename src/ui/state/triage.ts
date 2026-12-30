@@ -12,7 +12,7 @@ import { pullKey } from './review-queue.ts';
 
 /** `quick` is a lane between two tiers, not a tier: candidates for reduced review. */
 export type TierId = 'urgent' | 'quick' | 'important' | 'info';
-export type TriageRule = 'T-RELEASE' | 'T-SECURITY' | 'T-STACKED' | 'T-REPLY' | 'T-WAIT' | 'T-NEW' | 'T-RISK' | 'T-UNKNOWN' | 'T-QUICK' | 'T-NOT-QUICK' | 'T-OTHERS' | typeof TRIAGE_OWN_APPROVAL.rule;
+export type TriageRule = 'T-RELEASE' | 'T-SECURITY' | 'T-STACKED' | 'T-REPLY' | 'T-WAIT' | 'T-NEW' | 'T-RISK' | 'T-SPEC' | 'T-UNKNOWN' | 'T-QUICK' | 'T-NOT-QUICK' | 'T-OTHERS' | typeof TRIAGE_OWN_APPROVAL.rule;
 export type TriageReason = { rule: TriageRule; text: string };
 
 export type TriageRow = {
@@ -31,6 +31,8 @@ export type TriageRow = {
   mustOpen?: boolean;
   /** What is classed Critical and Elevated. Absent when it is not classified. */
   toRead?: ToRead;
+  /** What changed since the reviewer last looked, when commits followed. */
+  since?: { files: number; lines: number };
   /** All its files and changed lines, when the list could read them. */
   size?: { files: number; lines: number };
   /** Some file matched no rule. */
@@ -128,6 +130,7 @@ function placeRow(pr: PullSummary, session: SessionSummary | undefined, stackedO
     builtOn: stackedOn.map((p) => p.number),
     asked: askedOf(pr, facts),
     ...(toRead === undefined ? {} : { toRead }),
+    ...(newCommits && facts?.since !== undefined ? { since: facts.since } : {}),
     ...(facts === undefined || facts.files === 0 ? {} : { size: { files: facts.files, lines: facts.linesAdded + facts.linesRemoved } }),
     ...(facts !== undefined && facts.unmatched > 0 ? { unmatched: true } : {}),
     ...(risk === undefined ? {} : { risk }),
@@ -146,27 +149,33 @@ function placeRow(pr: PullSummary, session: SessionSummary | undefined, stackedO
       : row('important', [{ rule: 'T-UNKNOWN', text: 'You requested changes. The platform cannot tell whether commits followed.' }]);
   }
 
+  const missing = opened ? (session.untested ?? 0) : 0;
+  const untested: TriageReason | undefined = missing === 0 ? undefined : { rule: 'T-SPEC', text: `${missing === 1 ? 'An acceptance criterion has' : `${missing} acceptance criteria have`} no test shown.` };
   const urgent: TriageReason[] = [];
   if (RELEASE_BRANCH.test(pr.targetBranch)) urgent.push({ rule: 'T-RELEASE', text: `It targets ${pr.targetBranch}.` });
   const label = pr.labels?.find((l) => SECURITY_LABEL.test(l));
   if (label !== undefined) urgent.push({ rule: 'T-SECURITY', text: `It is labelled ${label}.` });
-  if (stackedOn.length > 0 && isStale(pr, now)) {
+  const stale = isStale(pr, now);
+  if (facts?.signals?.repliedToMe === true && stale) urgent.push({ rule: 'T-REPLY', text: `Your thread has a reply, and it has been quiet for more than ${STALE_DAYS} days.` });
+  if (stackedOn.length > 0 && stale) {
     urgent.push({ rule: 'T-STACKED', text: `${stackedOn.map((p) => `#${p.number}`).join(', ')} ${stackedOn.length === 1 ? 'builds' : 'build'} on it, and it has been quiet for more than ${STALE_DAYS} days.` });
-  } else if (quietDays >= WAIT_LIMIT_DAYS) urgent.push({ rule: 'T-WAIT', text: `No activity for ${Math.floor(quietDays)} working days.` });
+  } else if (urgent.every((r) => r.rule !== 'T-REPLY') && quietDays >= WAIT_LIMIT_DAYS) urgent.push({ rule: 'T-WAIT', text: `No activity for ${Math.floor(quietDays)} working days.` });
   if (urgent.length > 0) {
     // What makes it urgent comes first, then what the reviewer would want to know before opening it.
     if (newCommits) urgent.push({ rule: 'T-NEW', text: 'New commits arrived since you last looked.' });
     const late = urgent.every((r) => !BLOCKERS.has(r.rule));
+    if (untested !== undefined) urgent.push(untested);
     if (late && (risk === 'critical' || risk === 'elevated')) urgent.push(riskReason(risk, facts));
     return late && quick !== null ? { ...row('urgent', [...urgent, quick.reason]), ...quick.flags } : row('urgent', urgent);
   }
 
-  if (quick !== null) return { ...row('quick', [quick.reason]), ...quick.flags };
+  if (quick !== null && untested === undefined) return { ...row('quick', [quick.reason]), ...quick.flags };
 
   const important: TriageReason[] = [];
   if (newCommits) important.push({ rule: 'T-NEW', text: 'New commits arrived since you last looked.' });
   if (risk === 'critical' || risk === 'elevated') important.push(riskReason(risk, facts));
-  else if (verdict !== undefined) important.push({ rule: 'T-NOT-QUICK', text: verdict.blocks.join(' ') });
+  else if (verdict?.eligible === false) important.push({ rule: 'T-NOT-QUICK', text: verdict.blocks.join(' ') });
+  if (untested !== undefined) important.push(untested);
   if (important.length === 0) important.push(risk === undefined ? { rule: 'T-UNKNOWN', text: UNCLASSIFIED } : riskReason(risk));
   return row('important', important);
 }
@@ -219,11 +228,11 @@ export function buildTriage(pulls: readonly PullSummary[], sessions: readonly Se
     const key = pullKey(pr.repository, pr.number);
     const placed = placeRow(pr, bySession.get(key), stackedOn, now, extras.facts?.get(key), extras.kept?.has(key) === true);
     if (held == null || heldKey !== key) return [placed];
-    const { risk: _risk, toRead: _toRead, ...rest } = held.row;
+    const { risk: _risk, toRead: _toRead, since: _since, ...rest } = held.row;
     // Opening it classifies it, so that one reason stops being true while the row is open.
     const { risk } = placed;
     const reasons = risk === undefined ? rest.reasons : rest.reasons.map((r) => (r.text === UNCLASSIFIED ? riskReason(risk) : r));
-    open = { ...rest, reasons, pull: pr, newCommits: placed.newCommits, asked: placed.asked, ...(placed.toRead === undefined ? {} : { toRead: placed.toRead }), ...(placed.risk === undefined ? {} : { risk: placed.risk }), ...(placed.quick === undefined ? {} : { quick: placed.quick }), mustOpen: placed.mustOpen === true };
+    open = { ...rest, reasons, pull: pr, newCommits: placed.newCommits, asked: placed.asked, ...(placed.toRead === undefined ? {} : { toRead: placed.toRead }), ...(placed.since === undefined ? {} : { since: placed.since }), ...(placed.risk === undefined ? {} : { risk: placed.risk }), ...(placed.quick === undefined ? {} : { quick: placed.quick }), mustOpen: placed.mustOpen === true };
     return [];
   });
   /** Puts the open row back in its slot, on its own side of the "quiet" heading, however the others were sorted. */

@@ -183,10 +183,13 @@ export async function startWorkbench(options: WorkbenchOptions = {}): Promise<Ru
     onRefreshed: specContext.onRefreshed,
     // The effective class (rules, AI, overrides) of the riskiest file, so Home can put risky reviews first.
     classed: (sessionId, snapshotId) => {
+      const run = store.readLatestSpecAlignmentRun(snapshotId);
+      const untested = run?.outcome === 'completed' ? run.rows.filter((r) => r.testShown === 'none').length : 0;
+      const spec = untested === 0 ? {} : { untested };
       try {
-        return summariseReport(risk.getReport(sessionId, snapshotId), store.listChangedFiles(snapshotId));
+        return { ...summariseReport(risk.getReport(sessionId, snapshotId), store.listChangedFiles(snapshotId)), ...spec };
       } catch {
-        return {};
+        return spec;
       }
     },
     onClose: (sessionId) => lanes.close(sessionId),

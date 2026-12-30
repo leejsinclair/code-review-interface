@@ -9,6 +9,10 @@ import { AdapterError } from '../contracts/shared.ts';
 import type { PullRequestInfo, RepoRef, ReviewSignals, SourceControlProvider } from '../contracts/source-control.ts';
 import { parseUnifiedDiff } from '../repo/unified-diff.ts';
 import { excludedReason, type Limits } from './limits.ts';
+import { sameCommit } from './commits.ts';
+import { findRepeats } from './repeats.ts';
+import { changedSince } from './since.ts';
+import { readAs } from './risk/read-as.ts';
 import { DEFAULT_RULE_ID } from './risk/builtin-rules.ts';
 import { classifyFiles, type ClassifyFile } from './risk/classify.ts';
 import { maxClass, type RiskClass } from './risk/classes.ts';
@@ -19,18 +23,21 @@ const SIGNALS_TTL_MS = 5 * 60_000;
 
 type Classified = Omit<PullFacts, 'number' | 'signals'>;
 
+/** The change as the reviewer last had it, to count what is new. */
+export type Seen = { headCommit: string; files: () => Parameters<typeof changedSince>[0] };
+
 export interface PullFactsReader {
   /** One pull request; `fresh` reads its signals again. */
-  read(sc: SourceControlProvider, repo: RepoRef, pr: PullRequestInfo, limits: Limits, options?: { fresh?: boolean }): Promise<PullFacts>;
+  read(sc: SourceControlProvider, repo: RepoRef, pr: PullRequestInfo, limits: Limits, options?: { fresh?: boolean; seen?: Seen }): Promise<PullFacts>;
   /** Several, a few at a time. Entries for pull requests no longer listed are dropped. */
-  readAll(sc: SourceControlProvider, repo: RepoRef, prs: readonly PullRequestInfo[], limits: Limits): Promise<PullFacts[]>;
+  readAll(sc: SourceControlProvider, repo: RepoRef, prs: readonly PullRequestInfo[], limits: Limits, seenOf?: (number: number) => Seen | undefined): Promise<PullFacts[]>;
 }
 
 const why = (error: unknown): string =>
   error instanceof AdapterError ? (error.code === 'truncated' ? 'the list of files is too long' : `the platform did not serve them (${error.code})`) : 'they could not be read';
 
 /** The Critical and Elevated files, counted. */
-function toRead(files: Iterable<{ riskClass: RiskClass; lines: number }>): ToRead {
+function count(files: Iterable<{ riskClass: RiskClass; lines: number }>): ToRead {
   const out: ToRead = { must: { files: 0, lines: 0 }, should: { files: 0, lines: 0 } };
   for (const f of files) {
     const group = f.riskClass === 'critical' ? out.must : f.riskClass === 'elevated' ? out.should : null;
@@ -42,11 +49,12 @@ function toRead(files: Iterable<{ riskClass: RiskClass; lines: number }>): ToRea
 }
 
 /** The same for an open review, from its classes in force: rules, AI and overrides. */
-export function summariseReport(report: RiskReport | null, files: readonly { path: string; additions: number; deletions: number }[]): Pick<SessionSummary, 'highestRisk' | 'toRead'> {
+export function summariseReport(report: RiskReport | null, files: readonly { path: string; status: string; patch: string | null; additions: number; deletions: number }[]): Pick<SessionSummary, 'highestRisk' | 'toRead'> {
   if (report === null) return {};
   const lines = new Map(files.map((f) => [f.path, f.additions + f.deletions]));
+  const repeats = findRepeats(files);
   const highestRisk = (['critical', 'elevated', 'normal', 'low'] as const).find((c) => report.counts[c] > 0);
-  return { toRead: toRead(report.files.map((f) => ({ riskClass: f.effectiveClass, lines: lines.get(f.path) ?? 0 }))), ...(highestRisk === undefined ? {} : { highestRisk }) };
+  return { toRead: count(report.files.map((f) => ({ riskClass: readAs(f.effectiveClass, repeats.get(f.path)), lines: lines.get(f.path) ?? 0 }))), ...(highestRisk === undefined ? {} : { highestRisk }) };
 }
 
 function summarise(files: readonly ClassifyFile[], ruleset: Ruleset): Pick<PullFacts, 'files' | 'linesAdded' | 'linesRemoved' | 'rules' | 'unmatched'> & { risk: RiskClass; toRead: ToRead } {
@@ -54,17 +62,18 @@ function summarise(files: readonly ClassifyFile[], ruleset: Ruleset): Pick<PullF
   let risk: RiskClass = 'low';
   let unmatched = 0;
   const lines = new Map(files.map((f) => [f.path, f.additions + f.deletions]));
+  const repeats = findRepeats(files);
   const classed: { riskClass: RiskClass; lines: number }[] = [];
   for (const c of classifyFiles(files, ruleset)) {
     risk = maxClass(risk, c.ruleClass);
-    classed.push({ riskClass: c.ruleClass, lines: lines.get(c.path) ?? 0 });
+    classed.push({ riskClass: readAs(c.ruleClass, repeats.get(c.path)), lines: lines.get(c.path) ?? 0 });
     const applied = new Set(c.reasons.filter((r) => r.applied).map((r) => r.ruleId));
     if (applied.has(DEFAULT_RULE_ID)) unmatched += 1;
     for (const id of applied) if (id !== DEFAULT_RULE_ID) rules.set(id, (rules.get(id) ?? 0) + 1);
   }
   return {
     risk,
-    toRead: toRead(classed),
+    toRead: count(classed),
     unmatched,
     files: files.length,
     linesAdded: files.reduce((n, f) => n + f.additions, 0),
@@ -79,14 +88,17 @@ export function createPullFacts(deps: { ruleset: () => Ruleset; now?: () => numb
   const signals = new Map<string, { version: string; at: number; value: Promise<ReviewSignals> }>();
   const keyOf = (repo: RepoRef, number: number): string => JSON.stringify([repo.platform, repo.id.toLowerCase(), number]);
 
-  const classify = async (sc: SourceControlProvider, repo: RepoRef, pr: PullRequestInfo, limits: Limits, ruleset: Ruleset): Promise<Classified> => {
+  const classify = async (sc: SourceControlProvider, repo: RepoRef, pr: PullRequestInfo, limits: Limits, ruleset: Ruleset, seen: Seen | undefined): Promise<Classified> => {
     const base = { headCommit: pr.headCommit, ...(ruleset.notice.length === 0 ? {} : { rulesIncomplete: true as const }) };
     try {
       const files = parseUnifiedDiff(await sc.getUnifiedDiff(repo, pr.number)).map((f): ClassifyFile => {
         const sized = { ...f, sizeBytes: null };
         return { ...sized, patch: f.binary ? null : f.patch, excludedReason: excludedReason(sized, limits) };
       });
-      if (files.length > 0) return { ...base, ...summarise(files, ruleset) };
+      if (files.length > 0) {
+        const fresh = seen === undefined ? undefined : [...changedSince(seen.files(), files).files.values()];
+        return { ...base, ...summarise(files, ruleset), ...(fresh === undefined ? {} : { since: { files: fresh.length, lines: fresh.reduce((n, f) => n + f.lines.length + f.dropped, 0) } }) };
+      }
     } catch {
       // Some platforms refuse a very long diff; the file list below still names the paths.
     }
@@ -107,10 +119,11 @@ export function createPullFacts(deps: { ruleset: () => Ruleset; now?: () => numb
   const read: PullFactsReader['read'] = async (sc, repo, pr, limits, options = {}) => {
     const key = keyOf(repo, pr.number);
     const ruleset = deps.ruleset();
-    const version = JSON.stringify([pr.headCommit, pr.targetBranch, ruleset.version, ruleset.notice.length]);
+    const seen = options.seen !== undefined && !sameCommit(options.seen.headCommit, pr.headCommit) ? options.seen : undefined;
+    const version = JSON.stringify([pr.headCommit, seen?.headCommit ?? '', pr.targetBranch, ruleset.version, ruleset.notice.length]);
     let entry = classes.get(key);
     if (entry?.version !== version) {
-      entry = { version, value: classify(sc, repo, pr, limits, ruleset) };
+      entry = { version, value: classify(sc, repo, pr, limits, ruleset, seen) };
       classes.set(key, entry);
     }
     const classified = await entry.value;
@@ -130,14 +143,17 @@ export function createPullFacts(deps: { ruleset: () => Ruleset; now?: () => numb
 
   return {
     read,
-    async readAll(sc, repo, prs, limits) {
+    async readAll(sc, repo, prs, limits, seenOf) {
       const listed = new Set(prs.map((p) => keyOf(repo, p.number)));
       const prefix = keyOf(repo, 0).replace(/0\]$/, '');
       for (const map of [classes, signals]) for (const key of map.keys()) if (key.startsWith(prefix) && !listed.has(key)) map.delete(key);
       const out = new Array<PullFacts>(prs.length);
       let next = 0;
       const worker = async (): Promise<void> => {
-        for (let i = next++; i < prs.length; i = next++) out[i] = await read(sc, repo, prs[i]!, limits);
+        for (let i = next++; i < prs.length; i = next++) {
+          const seen = seenOf?.(prs[i]!.number);
+          out[i] = await read(sc, repo, prs[i]!, limits, seen === undefined ? {} : { seen });
+        }
       };
       await Promise.all(Array.from({ length: Math.min(AT_ONCE, prs.length) }, worker));
       return out;

@@ -6,7 +6,7 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ReviewAction, ReviewActionResult } from '../../contracts/http.ts';
 import { postReviewAction } from '../api.ts';
-import { REVIEW_LABELS } from '../labels.ts';
+import { EXPANDED_LABELS, REVIEW_LABELS } from '../labels.ts';
 import { keepUnfinished, readSession } from '../state/view-state.ts';
 import { ActionNotice, failureOf, type ActionFailure } from './action-notice.tsx';
 
@@ -23,6 +23,8 @@ export function CommentBox(props: {
   draftKey?: string;
   /** Leaves the cursor where it is; for a box that opens by itself. */
   quiet?: boolean;
+  /** Offers to keep the text in the review instead of posting it now (spec 011). */
+  onAdd?: (text: string) => void;
   onPosted: (result: ReviewActionResult) => void;
   onCancel: () => void;
 }) {
@@ -82,6 +84,20 @@ export function CommentBox(props: {
       </label>
       <ActionNotice failure={failure} />
       <div class="comment-actions">
+        {props.onAdd !== undefined && (
+          <button
+            type="button"
+            class="button primary"
+            data-testid="comment-add"
+            disabled={busy || text.trim() === ''}
+            onClick={() => {
+              forget();
+              props.onAdd?.(text);
+            }}
+          >
+            {EXPANDED_LABELS.addToReview}
+          </button>
+        )}
         <button type="button" class="button" data-testid="comment-submit" disabled={busy || text.trim() === ''} onClick={() => void submit()}>
           {props.submitLabel ?? REVIEW_LABELS.postComment}
         </button>

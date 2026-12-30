@@ -137,7 +137,18 @@ test('each gap or bad signal alone keeps it out and says so', () => {
 test('an open review counts its files by the class in force, not by the rules alone', () => {
   const file = (path: string, ruleClass: string, effectiveClass: string) => ({ path, ruleClass, assessedClass: ruleClass, effectiveClass });
   const report = { counts: { critical: 1, elevated: 1, normal: 0, low: 1 }, files: [file('a', 'normal', 'critical'), file('b', 'elevated', 'elevated'), file('c', 'critical', 'low')] } as unknown as RiskReport;
-  const lines = [{ path: 'a', additions: 3, deletions: 1 }, { path: 'b', additions: 5, deletions: 0 }, { path: 'c', additions: 90, deletions: 0 }];
+  const line = (path: string, additions: number, deletions: number) => ({ path, status: 'modified', patch: null, additions, deletions });
+  const lines = [line('a', 3, 1), line('b', 5, 0), line('c', 90, 0)];
   assert.deepEqual(summariseReport(report, lines), { highestRisk: 'critical', toRead: { must: { files: 1, lines: 4 }, should: { files: 1, lines: 5 } } });
   assert.deepEqual(summariseReport(null, lines), {});
+});
+
+test('what is new since the reviewer had it is counted, and read again when they catch up', async () => {
+  const { sc, calls } = platform(change('src/a.js') + change('src/b.js'));
+  const r = reader();
+  const before = [{ path: 'src/a.js', status: 'modified', patch: '@@ -1 +1 @@\n-const a = 1;\n+const a = 9;', additions: 1, deletions: 1 }];
+  const seen = { headCommit: 'b'.repeat(40), files: () => before };
+  assert.deepEqual((await r.read(sc, repo, pr(1), DEFAULT_LIMITS, { seen })).since, { files: 2, lines: 4 });
+  assert.equal((await r.read(sc, repo, pr(1), DEFAULT_LIMITS, { seen: { ...seen, headCommit: 'a'.repeat(40) } })).since, undefined);
+  assert.equal(calls.filter((c) => c === 'diff 1').length, 2);
 });

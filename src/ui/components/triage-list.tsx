@@ -85,7 +85,8 @@ export const toggleId = (pr: PullSummary): string => `open-${pr.repository}-${pr
 
 /** "3 must, 3 should" over "199 of 1,183 lines". Counts what the rules class high, never what is safe to skip. */
 function needOf(row: TriageRow): { text: string; lines: string; read: number | null } {
-  const { toRead, size } = row;
+  const { toRead, size, since } = row;
+  if (since !== undefined) return { text: count(since.files, 'changed file'), lines: `${count(since.lines, 'line')} since you looked`, read: since.lines };
   const total = size === undefined ? '' : count(size.lines, 'line');
   if (toRead === undefined) return { text: TRIAGE_LABELS.notClassified, lines: size === undefined ? '' : `${count(size.files, 'file')}, ${total}`, read: null };
   const parts = [toRead.must.files > 0 ? `${toRead.must.files} must` : '', toRead.should.files > 0 ? `${toRead.should.files} should` : ''].filter((p) => p !== '');
