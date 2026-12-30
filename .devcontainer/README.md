@@ -15,7 +15,7 @@
 | Host | Container | Mode |
 | --- | --- | --- |
 | this repo | same absolute path | rw |
-| `/home/lsinclair/projects` | `/workspaces/projects` (`$PROJECTS_ROOT`) | rw |
+| `~/projects` | `/workspaces/projects` (`$PROJECTS_ROOT`) | rw |
 | `~/.ssh` | `/home/node/.ssh` | ro |
 | `~/.gitconfig` | `/home/node/.gitconfig.host` (included by `~/.gitconfig.container`) | ro |
 | `~/.aws`, `~/.kube` | `/home/node/.aws`, `/home/node/.kube` | rw |

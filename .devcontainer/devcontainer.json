@@ -17,8 +17,11 @@
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
   },
 
+  // Runs on the host before the container is created: bind mounts fail if a source is missing.
+  "initializeCommand": "mkdir -p \"$HOME/projects\" \"$HOME/.aws\" \"$HOME/.kube\"",
+
   "mounts": [
-    "source=/home/lsinclair/projects,target=/workspaces/projects,type=bind,consistency=cached",
+    "source=${localEnv:HOME}/projects,target=/workspaces/projects,type=bind,consistency=cached",
     "source=${localEnv:HOME}/.ssh,target=/home/node/.ssh,type=bind,readonly",
     "source=${localEnv:HOME}/.gitconfig,target=/home/node/.gitconfig.host,type=bind,readonly",
     "source=${localEnv:HOME}/.aws,target=/home/node/.aws,type=bind,consistency=cached",
