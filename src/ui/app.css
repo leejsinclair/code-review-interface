@@ -1309,7 +1309,7 @@ a.icon-button { color: var(--accent); border-radius: 4px; }
 .triage-asked[data-who="you"] { font-weight: 700; }
 .triage-asked[data-who="nobody"], .triage-asked[data-who="unknown"] { color: var(--fg-muted); }
 .triage-quiet { width: 62px; }
-.triage-author { width: 70px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.triage-author { width: 84px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .triage-actions { width: 234px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
 .triage-cta { justify-content: center; width: 124px; height: 34px; padding: 0 8px; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .triage-cta[data-strong="true"] { border-color: var(--fg); }

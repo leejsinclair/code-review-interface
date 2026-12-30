@@ -41,6 +41,8 @@ export type DemoMergeRequest = {
   /** The branch it merges into; `main` when left out. One that is no other merge request's branch is made from main. */
   target?: string;
   labels?: string[];
+  /** Whom the author asked to review it; the reviewer when left out. GitLab's free tier takes one. */
+  reviewer?: Role | 'nobody';
   /** Working days since its last activity in the screenshots. GitLab cannot backdate one, so screenshots.ts does. */
   quietDays?: number;
   /** What it shows, when no scenario names it. */
@@ -58,6 +60,17 @@ function lineOf(file: string, needle: string): number {
   if (i === -1) throw new Error(`demo text has no line with ${needle}`);
   return i + 1;
 }
+
+/** The export's columns, one block each: enough to read that the bar on its row shows it. */
+const COLUMNS = text(
+  "import type { Invoice } from './types.ts';",
+  '',
+  'export type Column = { header: string; value: (invoice: Invoice) => string };',
+  '',
+  'export const columns: readonly Column[] = [',
+  ...['number', 'issuedOn', 'dueOn', 'paidOn', 'customerId', 'customerName', 'vatNumber', 'street', 'postcode', 'city', 'country', 'currency', 'netCents', 'taxRate', 'taxCents', 'grossCents', 'discountCents', 'creditCents', 'paymentMethod', 'paymentReference', 'orderId', 'notes'].flatMap((name) => ['  {', `    header: '${name}',`, `    value: (invoice) => String(invoice.${name} ?? ''),`, '  },']),
+  '];',
+);
 
 // ------------------------------------------------------------------------------------------- storefront
 
@@ -345,10 +358,12 @@ const billingApi: DemoProject = {
     {
       iid: 1,
       sourceBranch: 'add-invoice-export',
+      reviewer: 'tom',
       title: 'Add invoice export',
       description: 'Exports a month of invoices as CSV.',
       files: {
         'src/invoices/csv.ts': text('export function toCsv(rows: readonly string[][]): string {', "  return rows.map((r) => r.map((c) => JSON.stringify(c)).join(',')).join('\\n');", '}'),
+        'src/invoices/columns.ts': COLUMNS,
         'src/invoices/export.ts': text(
           "import { toCsv } from './csv.ts';",
           '',
@@ -480,17 +495,20 @@ const SESSION_ROW = '[data-testid^="pr-item-"]:has-text("Add session tokens and 
 
 const LARGE_ROW = '[data-testid^="pr-item-"]:has-text("Move storefront to the new component library")';
 const LOCKFILE_ROW = '[data-testid^="pr-item-"]:has-text("Refresh the zod lockfile entry")';
+const DISCOUNT_ROW = '[data-testid^="pr-item-"]:has-text("iscount codes")';
+const INFRA_ROW = '[data-testid^="pr-item-"]:has-text("Split staging and production state")';
+const QUEUE_ROW = '[data-testid^="pr-item-"]:has-text("Upgrade queue client to v5")';
 const CHARGE_ROW = '[data-testid^="pr-item-"]:has-text("Fix double charge on retried payments")';
 
 export const views: readonly DemoView[] = [
-  { name: 'review-queue', file: 'review-queue.png', project: '', route: () => '#/', height: 2150, ready: '[data-testid="quick-approve"]', ai: QUIET, alt: 'Home screen with 17 open merge requests from four repositories in priority tiers. Urgent has a security fix, a release fix and an upgrade that others are built on, then the ones with no activity for two working days. Quick approvals and Important follow, each row with its reason' },
+  { name: 'review-queue', file: 'review-queue.png', project: '', route: () => '#/', height: 1480, ready: '[data-testid="quick-approve"]', ai: QUIET, alt: 'Home screen with 17 open merge requests from four repositories in priority tiers. Urgent has a security fix, a release fix and an upgrade that others are built on, then the ones that have waited two working days for a review. Quick approvals and Important follow, each row with its reason' },
   {
     name: 'review-in-list',
     file: 'review-in-list.png',
     project: '',
     route: () => '#/',
     actions: [{ click: `${SESSION_ROW} [data-testid="open-review"]` }, { click: `${SESSION_ROW} [data-testid="reading-file-src/auth/session.ts"]` }],
-    ready: `${SESSION_ROW}:has([data-testid="matching-test"] table) [data-testid="decision-approve"]:enabled`,
+    ready: `${SESSION_ROW}:has([data-testid="matching-test"] .review-lines) [data-testid="decision-approve"]:enabled`,
     clip: SESSION_ROW,
     ai: SESSION_AI,
     alt: 'A merge request open in its row on Home: its Critical files listed first, the session token diff with the matching test beside it, and the review decision below',
@@ -501,7 +519,7 @@ export const views: readonly DemoView[] = [
     project: '',
     route: () => '#/',
     actions: [{ click: `${LARGE_ROW} [data-testid="open-review"]` }, { click: `${LARGE_ROW} [data-testid="reading-file-src/checkout/payment-form.tsx"]` }],
-    ready: `${LARGE_ROW}:has([data-testid="matching-test"] table) [data-testid="decision-approve"]:enabled`,
+    ready: `${LARGE_ROW}:has([data-testid="matching-test"] .review-lines) [data-testid="decision-approve"]:enabled`,
     clip: LARGE_ROW,
     ai: QUIET,
     alt: 'A merge request of 303 files open in its row: two Critical files to read first, the payment form beside its changed test, and the other 301 files closed',
@@ -518,6 +536,17 @@ export const views: readonly DemoView[] = [
     alt: 'Approve pressed on an urgent payment fix with its Critical file unread: the workbench names the file and offers to keep reading or approve anyway',
   },
   {
+    name: 're-review',
+    file: 're-review.png',
+    project: '',
+    route: () => '#/',
+    actions: [{ click: '[data-testid="triage-more-important"]' }, { click: `${DISCOUNT_ROW} [data-testid="open-review"]` }],
+    ready: `${DISCOUNT_ROW}:has([data-testid="review-since"]) [data-testid="decision-approve"]:enabled`,
+    clip: DISCOUNT_ROW,
+    ai: DISCOUNT_AI,
+    alt: 'A merge request with new commits open in its row: it says which commit was looked at last, and starts on the one file that changed since',
+  },
+  {
     name: 'quick-approvals',
     file: 'quick-approvals.png',
     project: '',
@@ -527,7 +556,24 @@ export const views: readonly DemoView[] = [
     clip: '[data-testid="triage-tier-quick"]',
     undo: [`${LOCKFILE_ROW} [data-testid="quick-withdraw"]`],
     ai: QUIET,
-    alt: 'Quick approvals lane after approving a lockfile change, with the Approved badge, a Withdraw button and Clear finished rows',
+    alt: 'Quick approvals lane after approving a lockfile change, with a Withdraw button on its row and a line to clear what is done',
+  },
+  {
+    name: 'queue-actions',
+    file: 'queue-actions.png',
+    project: '',
+    route: () => '#/',
+    height: 1700,
+    actions: [
+      { click: `${INFRA_ROW} [data-testid="row-snooze"]` },
+      { click: '[data-testid="snooze-panel"] [data-testid="snooze-2"], [data-testid="snooze-panel"] [data-testid="snooze-1"]:text("tomorrow")' },
+      { click: '[data-testid="triage-more-info"]' },
+      { click: '[data-testid="shortcuts-button"]' },
+      { click: `${QUEUE_ROW} [data-testid="row-snooze"]` },
+    ],
+    ready: '[data-testid="snooze-panel"]',
+    ai: QUIET,
+    alt: 'Home with the list of shortcuts open: an infrastructure change snoozed under Information only with a way back, the choices for snoozing another, and Undo at the bottom',
   },
   { name: 'overview-summary', file: 'overview-summary.png', project: 'storefront', mergeRequest: 1, route: sessionRoute, ready: '[data-testid="pr-summary"] [data-testid="claim"]', ai: SESSION_AI, alt: 'Overview of a merge request with its AI summary, each claim labelled Evidence or Inference' },
   { name: 'review-focus', file: 'review-focus.png', project: 'storefront', mergeRequest: 1, route: sessionRoute, ready: '[data-testid="risk-list-critical"]', ai: SESSION_AI, alt: 'Review focus listing an authentication file and a migration as Critical, with a generated file as a reduced-review candidate' },

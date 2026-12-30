@@ -32,6 +32,33 @@ const view = (area: string, part: string, next: boolean): string =>
   );
 const views = (next: boolean): Record<string, string> => Object.fromEntries(AREAS.flatMap((a) => PARTS.map((p) => [`src/views/${a}/${p}.tsx`, view(a, p, next)])));
 
+/** Written out by hand in the change: two Critical files that are more than one sitting together. */
+const METHODS = ['card', 'paypal', 'klarna', 'ideal', 'sepa', 'bancontact', 'giropay', 'applepay', 'googlepay', 'voucher', 'invoice', 'giftcard'];
+const methodFields = (m: string): string[] => [
+  `      <Stack gap="s" when={cart.method === '${m}'}>`,
+  `        <h3>{t.${m}.title}</h3>`,
+  `        <p>{t.${m}.explains}</p>`,
+  `        <Field name="${m}-holder" label={t.${m}.holder} required />`,
+  `        <Field name="${m}-reference" label={t.${m}.reference} required />`,
+  '        <Field',
+  `          name="${m}-country"`,
+  `          label={t.${m}.country}`,
+  '          value={cart.address.country}',
+  '        />',
+  `        <Checkbox name="${m}-remember" label={t.${m}.remember} />`,
+  `        <a href="/help/payments/${m}">{t.help}</a>`,
+  '      </Stack>',
+];
+const PROVIDERS = ['google', 'apple', 'microsoft', 'facebook', 'github', 'gitlab', 'slack', 'okta', 'auth0', 'amazon', 'linkedin', 'yahoo', 'twitch', 'discord', 'steam', 'spotify', 'dropbox', 'zoom', 'salesforce', 'adobe', 'line', 'kakao', 'naver', 'bitbucket'];
+const providerButton = (p: string): string[] => [
+  '      <ProviderButton',
+  `        provider="${p}"`,
+  `        label={t.with('${p}')}`,
+  `        href={\`/auth/${p}/start?next=\${encodeURIComponent(next)}\`}`,
+  `        onError={(e) => report('sign-in', '${p}', e)}`,
+  '      />',
+];
+
 const paymentForm = (next: boolean): string =>
   text(
     next ? "import { Button, Form, Field } from '@acme/components';" : "import { OldButton } from '../old/button.tsx';",
@@ -44,7 +71,7 @@ const paymentForm = (next: boolean): string =>
     '  };',
     '  return (',
     next ? '    <Form onSubmit={submit}>' : '    <form onSubmit={submit}>',
-    ...(next ? ['      <Field name="amount" type="hidden" value={cart.total} />', '      <Button kind="primary">Pay now</Button>'] : ['      <OldButton>Pay now</OldButton>']),
+    ...(next ? ['      <Field name="amount" type="hidden" value={cart.total} />', ...METHODS.flatMap(methodFields), '      <Button kind="primary">Pay now</Button>'] : ['      <OldButton>Pay now</OldButton>']),
     next ? '    </Form>' : '    </form>',
     '  );',
     '}',
@@ -69,6 +96,7 @@ const signIn = (next: boolean): string =>
     '  return (',
     next ? '    <Form onSubmit={(f) => startSession(f, next)}>' : '    <form onSubmit={(e) => startSession(new FormData(e.currentTarget), next)}>',
     next ? '      <Field name="email" type="email" required />' : '      <input name="email" type="email" required />',
+    ...(next ? PROVIDERS.flatMap(providerButton) : []),
     next ? '      <Button kind="primary">Sign in</Button>' : '      <OldButton>Sign in</OldButton>',
     next ? '    </Form>' : '    </form>',
     '  );',
@@ -173,7 +201,7 @@ const billingQueue: Queued[] = [
     author: 'priya',
     quietDays: 3,
     checks: 'success',
-    purpose: 'no activity for three working days, so Urgent',
+    purpose: 'waiting three working days for a review, so Urgent',
   },
   {
     sourceBranch: 'test-empty-statements',
@@ -201,8 +229,8 @@ const checkoutWorker: DemoProject = {
   issues: [],
   mergeRequests: numbered(0, [
     { sourceBranch: 'queue-client-v5', title: 'Upgrade queue client to v5', description: 'v4 is out of support.', files: { 'src/queue/client.ts': CLIENT(5), Dockerfile: text('FROM node:26', 'COPY . .', 'CMD ["node", "src/main.ts"]') }, author: 'tom', quietDays: 6, purpose: 'two others are built on it and it has gone quiet, so Urgent' },
-    { sourceBranch: 'batch-order-events', target: 'queue-client-v5', title: 'Send order events in batches', description: 'Needs the v5 client.', files: { 'src/queue/batch.ts': text("import { queue } from './client.ts';", '', 'export const sendAll = (events: object[]) => queue.sendBatch(events);') }, author: 'tom', purpose: 'built on the queue client upgrade' },
-    { sourceBranch: 'dead-letter-alerts', target: 'queue-client-v5', title: 'Alert on failed messages', description: 'Needs the v5 client.', files: { 'src/queue/failed.ts': text("import { queue } from './client.ts';", '', "queue.on('failed', (m) => console.error('failed message', m.id));") }, author: 'priya', purpose: 'also built on the queue client upgrade' },
+    { sourceBranch: 'batch-order-events', target: 'queue-client-v5', title: 'Send order events in batches', description: 'Needs the v5 client.', files: { 'src/queue/batch.ts': text("import { queue } from './client.ts';", '', 'export const sendAll = (events: object[]) => queue.sendBatch(events);') }, author: 'tom', reviewer: 'nobody', purpose: 'built on the queue client upgrade' },
+    { sourceBranch: 'dead-letter-alerts', target: 'queue-client-v5', title: 'Alert on failed messages', description: 'Needs the v5 client.', files: { 'src/queue/failed.ts': text("import { queue } from './client.ts';", '', "queue.on('failed', (m) => console.error('failed message', m.id));") }, author: 'priya', reviewer: 'author', purpose: 'also built on the queue client upgrade' },
   ]),
 };
 
@@ -212,7 +240,7 @@ const platformInfra: DemoProject = {
   baseFiles: { 'README.md': text('# Platform', '', 'Where everything runs.'), 'state/main.tf': STATE('all'), 'package-lock.json': text('{', '  "name": "platform",', '  "version": "2.0.0",', '  "lockfileVersion": 3', '}') },
   issues: [],
   mergeRequests: numbered(0, [
-    { sourceBranch: 'split-state', title: 'Split staging and production state', description: 'One mistake in staging can break production today.', files: { 'state/main.tf': STATE('production'), 'state/staging.tf': STATE('staging') }, author: 'priya', quietDays: 4, checks: 'success', purpose: 'infrastructure, with no activity for four working days, so Urgent' },
+    { sourceBranch: 'split-state', title: 'Split staging and production state', description: 'One mistake in staging can break production today.', files: { 'state/main.tf': STATE('production'), 'state/staging.tf': STATE('staging') }, author: 'priya', quietDays: 4, checks: 'success', purpose: 'infrastructure, waiting four working days for a review, so Urgent' },
     { sourceBranch: 'refresh-lockfile', title: 'Bump the platform lockfile', description: 'Lockfile only.', files: { 'package-lock.json': text('{', '  "name": "platform",', '  "version": "2.0.1",', '  "lockfileVersion": 3', '}') }, author: 'tom', checks: 'success', purpose: 'lockfile only: a quick approval' },
   ]),
 };

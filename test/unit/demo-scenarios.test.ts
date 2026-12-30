@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { COLOR_SCHEME, DEMO_GROUP, DEMO_USER_PREFIX, VIEWPORT, demoUsers, projects, scenarios, views, type DemoMergeRequest, type DemoView } from '../demo/scenarios.ts';
 
-const FEATURES = ['review-queue', 'review-in-list', 'very-large', 'approve-check', 'quick-approvals', 'overview-summary', 'review-focus', 'diff-risk', 'ask-question', 'spec-alignment', 'comments', 'review-decision'];
+const FEATURES = ['review-queue', 'review-in-list', 'very-large', 'approve-check', 're-review', 'quick-approvals', 'queue-actions', 'overview-summary', 'review-focus', 'diff-risk', 'ask-question', 'spec-alignment', 'comments', 'review-decision'];
 
 const storefront = () => {
   const p = projects.find((x) => x.path === 'storefront');
@@ -17,7 +17,7 @@ const mr = (iid: number, project = 'storefront'): DemoMergeRequest => {
   return found;
 };
 
-test('twelve views, one per headline feature, with unique kebab-case png files and alt text', () => {
+test('fourteen views, one per headline feature, with unique kebab-case png files and alt text', () => {
   assert.deepEqual(views.map((v) => v.name), FEATURES);
   const files = views.map((v) => v.file);
   assert.equal(new Set(files).size, files.length);

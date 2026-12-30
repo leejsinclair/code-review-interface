@@ -126,6 +126,12 @@ async function seedProject(admin: GitlabAdmin, as: (role: Role) => GitlabAdmin, 
       purpose,
     );
 
+    if (m.reviewer !== 'nobody') {
+      const wanted = input.users.get(m.reviewer ?? 'reviewer')?.id as number;
+      const now = ((await admin.call('GET', `/projects/${p.id}/merge_requests/${mr.iid}`)).reviewers as Json[] | undefined) ?? [];
+      if (!now.some((r) => r.id === wanted)) await as(m.author ?? 'author').call('PUT', `/projects/${p.id}/merge_requests/${mr.iid}`, { reviewer_ids: [wanted] });
+    }
+
     // The local GitLab has no runners, so a pipeline result is set as a commit status on the head.
     if (m.checks !== undefined) {
       const sha = (await admin.call('GET', `/projects/${p.id}/repository/branches/${encodeURIComponent(m.sourceBranch)}`)).commit.id as string;

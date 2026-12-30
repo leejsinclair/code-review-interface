@@ -10,33 +10,47 @@ The screenshots come from a seeded demo on a local GitLab, with scripted AI text
 
 ### Review queue
 
-Home sorts the open pull requests in every clone under your base folder into three tiers. **Urgent** holds the ones that target a release, carry a security or compliance label, have another pull request stacked on them, or have had no activity for two working days. **Quick approvals**, between the two, lists small changes the path rules class no higher than Normal, with passing checks, no open thread and nobody requesting changes. Each needs its own click to approve, and one with a file no rule matched has to be opened first. **Important** is the rest of your review work, riskiest first. **Information only** holds drafts, your own pull requests and the ones waiting on their author or on a merge. Each row says why it is there, and you can arrange the list by issue instead. The reviews you have started are listed below, those with new commits first.
+Home sorts the open pull requests in every clone under your base folder into three tiers. **Urgent** holds the ones that target a release, carry a security or compliance label, hold up others, answered you and went quiet, or have waited two working days for a review. **Quick approvals**, a lane below it, lists small changes with nothing flagged, passing checks, no open thread and nobody requesting changes. **Important** is the rest of your review work, riskiest first. **Information only** starts closed and holds what waits on someone else.
 
-![Home screen with open merge requests in priority tiers: one lockfile change in Quick approvals with an Approve button, and the rest in Important with the reason each is there](docs/screenshots/review-queue.png)
+Each row says why it is there, how much of it has to be read against 400 lines, whom it was requested from or who has started, and how long it has waited. Filter by any of those, or arrange the list by issue. Your review sessions are listed below.
+
+![Home screen with 17 open merge requests from four repositories in priority tiers. Urgent has a security fix, a release fix and an upgrade that others are built on, then the ones that have waited two working days for a review. Quick approvals and Important follow, each row with its reason](docs/screenshots/review-queue.png)
 
 ### Review in the list
 
-**Open review** opens a pull request in its row. Its files are grouped by class: Critical to read first, then Elevated, with the rest closed. A Critical file shows the changed test with the same file name beside it, or says there is none. You can comment on a line, request changes, approve, withdraw or override a file's class there. Once every Critical and Elevated file is marked viewed, "All viewed, Approve now" appears; only clicking it approves. If you approve with something unread or a comment unfinished, the workbench names it and asks again. The row keeps its place until you close it, and **Open full review** has everything else.
+**Open review** opens a pull request in its row. Files are listed as Must (Critical), Should (Elevated), Could and Skim, and you step through the first two. A Must file shows the changed test with the same file name beside it, or says there is none. The AI summary and notes are labelled Evidence or Inference. You can comment on a line, add comments to a review that is sent with your decision, request changes, approve, or change a file's level with a reason. Once every Must and Should file is viewed, "All viewed, Approve now" appears; only clicking it approves.
 
 ![A merge request open in its row on Home: its Critical files listed first, the session token diff with the matching test beside it, and the review decision below](docs/screenshots/review-in-list.png)
 
 ### Very large pull requests
 
-The same view works for a pull request of hundreds of files. The path rules pick out the few Critical and Elevated files, and those are the ones you step through. Everything else stays closed until you ask for it.
+The same view works for hundreds of files. The path rules pick out the few that matter, files with exactly the same edit are listed as one set, and the list marks where 400 changed lines are reached. When the Must files alone are longer than that, you can ask the author for a split.
 
 ![A merge request of 303 files open in its row: two Critical files to read first, the payment form beside its changed test, and the other 301 files closed](docs/screenshots/very-large.png)
 
+### Re-reviews
+
+A pull request you have looked at before opens on what changed since: only the files and lines that are new, with the commit you last saw. What did not change stays viewed.
+
+![A merge request with new commits open in its row: it says which commit was looked at last, and starts on the one file that changed since](docs/screenshots/re-review.png)
+
 ### Checks before approving
 
-If you approve with a Critical file unread, no flagged file read, or a comment unfinished, nothing is posted yet. The workbench names what is left and offers to take you there. You can still approve anyway.
+If you approve with a Must file unread, no flagged file read, or a comment unfinished, nothing is posted yet. The workbench names what is left and offers to take you there. You can still approve anyway.
 
 ![Approve pressed on an urgent payment fix with its Critical file unread: the workbench names the file and offers to keep reading or approve anyway](docs/screenshots/approve-check.png)
 
 ### Quick approvals
 
-Approving from the lane posts your approval of the listed commit. If the pull request has new commits, or a check, thread or change request now rules it out, nothing is posted and the row says why. An approved row keeps its place, with Withdraw beside it, until you clear it.
+Each quick approval needs its own click, which posts your approval of the listed commit. One with a file no rule matched has to be opened first. If the pull request has new commits, or a check, thread or change request now rules it out, nothing is posted and the row says why. An approved row keeps its place, with Withdraw beside it, until you clear it.
 
-![Quick approvals lane after approving a lockfile change, with the Approved badge, a Withdraw button and Clear finished rows](docs/screenshots/quick-approvals.png)
+![Quick approvals lane after approving a lockfile change, with a Withdraw button on its row and a line to clear what is done](docs/screenshots/quick-approvals.png)
+
+### Snooze, hand over and shortcuts
+
+Snooze a pull request until later today, tomorrow or its next commit. Hand it over with a comment that names someone; it stays yours until they start. Lower one you disagree with, and put it back from Information only. New commits end a snooze or a move. Every action has a key, listed under **Shortcuts**, and no key posts anything by itself.
+
+![Home with the list of shortcuts open: an infrastructure change snoozed under Information only with a way back, the choices for snoozing another, and Undo at the bottom](docs/screenshots/queue-actions.png)
 
 ### Overview summary
 
@@ -182,7 +196,7 @@ npm run screenshots         # capture every Features view into docs/screenshots/
 npm run gitlab:demo:clean   # remove the demo subgroup and the demo users, nothing else
 ```
 
-`npm run screenshots` runs the workbench with its own temporary data folder, a stand-in keychain and a scripted AI provider, so your config is untouched and a rerun gives the same pictures. The demo is minutes old, so the last-activity dates in the pictures are staged. A view that does not reach its expected state is named, keeps its previous image, and fails the command.
+`npm run screenshots` runs the workbench with its own temporary data folder, a stand-in keychain and a scripted AI provider, so your config is untouched and a rerun gives the same pictures. The demo is minutes old, so its waiting times are staged. A view that does not reach its expected state is named, keeps its previous image, and fails the command.
 
 The local GitLab has no CI runners, so the seed sets the passing pipeline that Quick approvals needs as a commit status.
 
