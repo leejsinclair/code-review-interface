@@ -247,6 +247,13 @@ function Reading(props: Shared & { sessionId: string; detail: SessionDetail; sna
   const done = decision?.decision?.kind === 'approved' && !decision.decision.stale;
   const offer = scopeRead && rest.length === 0 && allFlaggedViewed(groups, risk.report) && !done && decision?.capability.approve.allowed === true;
   keys.current['v'] = scopeRead ? undefined : markViewed;
+  keys.current['d'] = () => {
+    const must = inScope(groups, 'must');
+    const start = nextUnread(must, viewed, null) ?? must[0] ?? first;
+    if (start === undefined) return;
+    if (!scoped.some((f) => f.path === start.path)) setChosen('all');
+    goTo(start.path);
+  };
 
   const elsewhere = comments.comments.filter((c) => c.anchor === null || c.anchor === undefined || !snapshot.files.some((f) => f.path === c.anchor?.path)).length;
   const must = groups.find((g) => g.id === 'must');

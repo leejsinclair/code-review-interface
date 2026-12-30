@@ -4,12 +4,13 @@
 
 import type { ComponentChild } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
-import { ChevronDown, ChevronUp, ExternalLink } from 'lucide-preact';
+import { ArrowRightLeft, ChevronDown, ChevronUp, Clock, ExternalLink } from 'lucide-preact';
 import type { PullSummary, ToRead } from '../../contracts/http.ts';
-import { EXPANDED_LABELS, PR_FLAG_LABELS, QUICK_LABELS, REVIEW_LABELS, TRIAGE_LABELS, TRIAGE_OWN_APPROVAL } from '../labels.ts';
+import { EXPANDED_LABELS, MOVE_LABELS, PR_FLAG_LABELS, QUICK_LABELS, REVIEW_LABELS, TRIAGE_LABELS, TRIAGE_OWN_APPROVAL } from '../labels.ts';
 import { pullKey } from '../state/review-queue.ts';
 import { waitText, type TierId, type Triage, type TriageRow } from '../state/triage.ts';
 import { ActionNotice, type ActionFailure } from './action-notice.tsx';
+import { SnoozePanel, type SnoozeChoice } from './queue-moves.tsx';
 
 /** Rows shown before "Show more". */
 const FIRST_ROWS: Record<TierId, number> = { urgent: 10, quick: 5, important: 5, info: 0 };
@@ -77,6 +78,17 @@ type RowProps = {
   onToggle: (row: TriageRow) => void;
   /** What an open row shows. */
   expanded: (row: TriageRow) => ComponentChild;
+  /** The reviewer's own moves (specs/012-queue-actions). */
+  moves: {
+    /** The row whose snooze choices show. */
+    snoozing: string | null;
+    onSnooze: (row: TriageRow) => void;
+    onPick: (row: TriageRow, choice: SnoozeChoice) => void;
+    onHand: (row: TriageRow) => void;
+    /** Back to where the rules put it. */
+    onBack: (row: TriageRow) => void;
+    onRaise: (row: TriageRow) => void;
+  };
   /** How a repository is named in the list. */
   repositoryName: (repository: string) => string;
 };
@@ -96,7 +108,8 @@ function needOf(row: TriageRow): { text: string; lines: string; read: number | n
 }
 
 function askedText(row: TriageRow): { text: string; sub: string } {
-  const { asked } = row;
+  const { asked, handed } = row;
+  if (handed !== undefined) return { text: MOVE_LABELS.askedFor(handed.who), sub: handed.for === 'hand' ? MOVE_LABELS.notAccepted : MOVE_LABELS.toSplit };
   const names = asked.names.join(', ');
   if (asked.who === 'you') return { text: TRIAGE_LABELS.asked.you, sub: '' };
   if (asked.who === 'team') return { text: names, sub: TRIAGE_LABELS.asked.team };
@@ -158,10 +171,11 @@ function Row(props: RowProps & { row: TriageRow; lane: QuickLane }) {
   const done = lane.kept.has(key);
   // An open row is decided in the open view, which knows what was read. One no rule matched has to be opened.
   const direct = !open && (done || (row.quick === true && row.mustOpen !== true));
+  const snoozing = props.moves.snoozing === key;
   const need = needOf(row);
   const asked = askedText(row);
   return (
-    <li class="triage-item" data-testid={`pr-item-${pr.repository}-${pr.number}`} data-tier={row.tier} data-open={open ? 'true' : undefined}>
+    <li class="triage-item" data-testid={`pr-item-${pr.repository}-${pr.number}`} data-row={key} data-tier={row.tier} data-open={open ? 'true' : undefined}>
       <div class="triage-row">
         <button type="button" id={toggleId(pr)} class="triage-main" aria-expanded={open} onClick={() => props.onToggle(row)}>
           <span class="triage-title">
@@ -188,6 +202,16 @@ function Row(props: RowProps & { row: TriageRow; lane: QuickLane }) {
           <span class="triage-author" title={pr.author}>{pr.author}</span>
           <span class="triage-actions">
             <OnPlatform pr={pr} label={props.platformLabel} />
+            {!open && !done && (
+              <>
+                <button type="button" class="icon-button triage-hover" data-testid="row-snooze" aria-expanded={snoozing} aria-label={`${MOVE_LABELS.snooze} #${pr.number}`} title={`${MOVE_LABELS.snooze} (S)`} onClick={() => props.moves.onSnooze(row)}>
+                  <Clock size={16} aria-hidden="true" focusable="false" />
+                </button>
+                <button type="button" class="icon-button triage-hover" data-testid="row-hand" aria-label={`${MOVE_LABELS.hand} #${pr.number}`} title={`${MOVE_LABELS.hand} (H)`} onClick={() => props.moves.onHand(row)}>
+                  <ArrowRightLeft size={16} aria-hidden="true" focusable="false" />
+                </button>
+              </>
+            )}
             {done && !open && (
               <button type="button" class="text-button" data-testid="quick-withdraw" aria-label={QUICK_LABELS.withdrawOn(pr.number, lane.platformName)} disabled={lane.busy.has(key)} onClick={() => lane.onWithdraw(pr)}>
                 {REVIEW_LABELS.withdraw}
@@ -197,6 +221,7 @@ function Row(props: RowProps & { row: TriageRow; lane: QuickLane }) {
           </span>
         </div>
       </div>
+      {snoozing && <SnoozePanel number={pr.number} onPick={(c) => props.moves.onPick(row, c)} />}
       {!open && <ActionNotice failure={lane.failures.get(key) ?? null} testId="quick-error" />}
       {open && <div class="triage-open">{props.expanded(row)}</div>}
     </li>
@@ -219,11 +244,13 @@ function volume(rows: readonly TriageRow[]): string {
 }
 
 /** Information only, in groups that say what each is waiting for. */
-function InfoTier(props: RowProps & { rows: readonly TriageRow[]; shown: readonly TriageRow[]; expandedTier: boolean; canToggle: boolean; onExpand: () => void }) {
+function InfoTier(props: RowProps & { lane: QuickLane;  rows: readonly TriageRow[]; shown: readonly TriageRow[]; expandedTier: boolean; canToggle: boolean; onExpand: () => void }) {
   const mine = (r: TriageRow): boolean => r.reasons.some((x) => x.rule === TRIAGE_OWN_APPROVAL.rule);
   const groups = [
+    { id: 'snoozed', name: TRIAGE_LABELS.info.snoozed, short: TRIAGE_LABELS.info.snoozedShort, has: (r: TriageRow) => r.put?.how === 'snoozed' },
     { id: 'mine', name: TRIAGE_LABELS.info.mine, short: TRIAGE_LABELS.info.mineShort, has: mine },
-    { id: 'others', name: TRIAGE_LABELS.info.others, short: TRIAGE_LABELS.info.othersShort, has: (r: TriageRow) => !mine(r) },
+    { id: 'others', name: TRIAGE_LABELS.info.others, short: TRIAGE_LABELS.info.othersShort, has: (r: TriageRow) => r.put === undefined && !mine(r) },
+    { id: 'moved', name: TRIAGE_LABELS.info.moved, short: TRIAGE_LABELS.info.movedShort, has: (r: TriageRow) => r.put?.how === 'down' },
   ];
   const digest = groups.map((g) => ({ n: props.rows.filter(g.has).length, short: g.short })).filter((g) => g.n > 0).map((g) => `${g.n} ${g.short}`).join(', ');
   return (
@@ -245,7 +272,7 @@ function InfoTier(props: RowProps & { rows: readonly TriageRow[]; shown: readonl
               const pr = row.pull;
               const open = props.open === pullKey(pr.repository, pr.number);
               return (
-                <li key={`${pr.repository}-${pr.number}`} class="triage-item" data-testid={`pr-item-${pr.repository}-${pr.number}`} data-tier="info" data-open={open ? 'true' : undefined}>
+                <li key={`${pr.repository}-${pr.number}`} class="triage-item" data-testid={`pr-item-${pr.repository}-${pr.number}`} data-row={pullKey(pr.repository, pr.number)} data-tier="info" data-open={open ? 'true' : undefined}>
                   <div class="triage-info-row">
                     <span class="triage-info-title">
                       <span title={pr.repository}>{`${props.repositoryName(pr.repository)} #${pr.number} `}</span>
@@ -253,10 +280,24 @@ function InfoTier(props: RowProps & { rows: readonly TriageRow[]; shown: readonl
                     </span>
                     <Why row={row} />
                     <OnPlatform pr={pr} label={props.platformLabel} />
+                    {row.put !== undefined ? (
+                      <button type="button" class="text-button" data-testid="row-back" aria-label={`${row.put.how === 'snoozed' ? MOVE_LABELS.endSnooze(row.put.from) : MOVE_LABELS.back(row.put.from)}, #${pr.number}`} onClick={() => props.moves.onBack(row)}>
+                        {row.put.how === 'snoozed' ? MOVE_LABELS.endSnooze(row.put.from) : MOVE_LABELS.back(row.put.from)}
+                      </button>
+                    ) : !mine(row) ? (
+                      <button type="button" class="text-button" data-testid="row-raise" aria-label={`${MOVE_LABELS.raise}, #${pr.number}`} onClick={() => props.moves.onRaise(row)}>
+                        {MOVE_LABELS.raise}
+                      </button>
+                    ) : pr.sessionId !== undefined && pr.decisionCommit !== undefined && (
+                      <button type="button" class="text-button" data-testid="quick-withdraw" aria-label={QUICK_LABELS.withdrawOn(pr.number, props.lane.platformName)} disabled={props.lane.busy.has(pullKey(pr.repository, pr.number))} onClick={() => props.lane.onWithdraw(pr)}>
+                        {REVIEW_LABELS.withdraw}
+                      </button>
+                    )}
                     <button type="button" id={toggleId(pr)} class="text-button" data-testid="open-review" aria-expanded={open} aria-label={`${open ? EXPANDED_LABELS.close : EXPANDED_LABELS.open}, #${pr.number} ${pr.title}`} onClick={() => props.onToggle(row)}>
                       {open ? EXPANDED_LABELS.close : EXPANDED_LABELS.open}
                     </button>
                   </div>
+                  {!open && <ActionNotice failure={props.lane.failures.get(pullKey(pr.repository, pr.number)) ?? null} testId="quick-error" />}
                   {open && <div class="triage-open">{props.expanded(row)}</div>}
                 </li>
               );
@@ -302,7 +343,7 @@ export function TriageList(
         const rows = (list: readonly TriageRow[]) => (
           <ul class="list" data-testid="pr-list">
             {list.map((row) => (
-              <Row key={`${row.pull.repository}-${row.pull.number}`} row={row} lane={lane} platformLabel={props.platformLabel} open={props.open} onToggle={props.onToggle} expanded={props.expanded} repositoryName={props.repositoryName} />
+              <Row key={`${row.pull.repository}-${row.pull.number}`} row={row} lane={lane} platformLabel={props.platformLabel} open={props.open} onToggle={props.onToggle} moves={props.moves} expanded={props.expanded} repositoryName={props.repositoryName} />
             ))}
           </ul>
         );
@@ -325,6 +366,7 @@ export function TriageList(
             {t.id === 'quick' && lane.failed.length > 0 && <p class="muted" data-testid="quick-failed">{QUICK_LABELS.failed(lane.failed)}</p>}
             {t.rows.length === 0 && !reading && <p class="muted">{filter === null ? TRIAGE_LABELS.empty[t.id] : TRIAGE_LABELS.noMatch[t.id]}</p>}
             {onTime.length > 0 && rows(onTime)}
+            {t.id === 'quick' && t.rows.length > 0 && <p class="triage-end" tabIndex={-1} data-testid="quick-end">{MOVE_LABELS.quickEnd}</p>}
             {late.length > 0 && (
               <div class="triage-late">
                 <h3 data-testid="triage-late">{TRIAGE_LABELS.late}</h3>

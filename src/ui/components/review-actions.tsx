@@ -7,7 +7,7 @@ import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ReviewAction } from '../../contracts/http.ts';
 import type { ReviewCapability } from '../../contracts/source-control-writer.ts';
 import { postReviewAction } from '../api.ts';
-import { decisionText, EXPANDED_LABELS, REVIEW_LABELS } from '../labels.ts';
+import { decisionText, EXPANDED_LABELS, MOVE_LABELS, REVIEW_LABELS } from '../labels.ts';
 import { readLineDraft, writeKey, type LineDraft, type WriteMode } from '../state/reading.ts';
 import { ReviewContext } from '../state/review-context.ts';
 import { useReviewDecision } from '../state/use-review-decision.ts';
@@ -16,10 +16,14 @@ import { ActionNotice, failureOf, type ActionFailure } from './action-notice.tsx
 
 /** What an approval would pass over, and where the reviewer can go instead. */
 export type ApprovalCheck = { title: string; texts: readonly string[]; go?: { label: string; run: () => void } };
-export type Decided = { kind: 'approved' | 'changes_requested' | 'withdrawn'; commit: string };
+export type Decided = { kind: 'approved' | 'changes_requested' | 'withdrawn'; commit: string; sessionId?: string };
 export type KeyMap = { current: Record<string, (() => void) | undefined> };
-export type WriteStart = { mode: WriteMode; text?: string };
+/** A text panel to open, or the Approve button to go to. Neither writes anything. */
+export type WriteStart = { mode: WriteMode; text?: string } | { mode: 'approve' };
 const when = (iso: string): string => iso.replace('T', ' ').replace(/\.\d+Z$/, 'Z');
+
+/** The placeholder of a hand over, still there. */
+const UNNAMED = /^@name\b/;
 
 export const lineAction = (d: LineDraft, body: string): ReviewAction => ({ kind: 'comment', destination: 'line', body, anchor: { path: d.path, side: d.side, startLine: d.line, endLine: d.line, commit: d.commit } });
 
@@ -63,7 +67,21 @@ export function ReviewActions(props: {
   /** What the panel opened with: left as it was, it is not the reviewer's unfinished text. */
   const offered = useRef('');
   useLayoutEffect(() => keep.current?.focus(), [asking]);
-  useLayoutEffect(() => area.current?.focus(), [writing]);
+  useLayoutEffect(() => {
+    const box = area.current;
+    if (box === null) return;
+    box.focus();
+    // The name is the one word the reviewer has to replace.
+    if (writing === 'hand' && UNNAMED.test(box.value)) box.setSelectionRange(1, 5);
+  }, [writing]);
+  /** Asked for before the button could be used: it takes focus as soon as it can. */
+  const toApprove = useRef(false);
+  const [, redraw] = useState(0);
+  useLayoutEffect(() => {
+    if (!toApprove.current || button.current === null || button.current.disabled) return;
+    toApprove.current = false;
+    button.current.focus();
+  });
 
   const cap = (key: keyof ReviewCapability): { allowed: boolean; reason?: string } => state?.capability[key] ?? { allowed: false, reason: 'Loading…' };
   const reasons = state === null ? [] : [...new Set((Object.keys(state.capability) as (keyof ReviewCapability)[]).filter((k) => !state.capability[k].allowed).map((k) => state.capability[k].reason ?? ''))].filter((r) => r !== '');
@@ -97,7 +115,7 @@ export function ReviewActions(props: {
       // The decision stands but its message was not posted: the text stays, to be sent again.
       if (result.warning === undefined) onOk?.();
       ctx.announce(done);
-      if (action.kind !== 'comment') props.onDecided({ kind: action.kind === 'approve' ? 'approved' : action.kind === 'request_changes' ? 'changes_requested' : 'withdrawn', commit: result.record.headSha });
+      if (action.kind !== 'comment') props.onDecided({ kind: action.kind === 'approve' ? 'approved' : action.kind === 'request_changes' ? 'changes_requested' : 'withdrawn', commit: result.record.headSha, sessionId });
     } catch (e) {
       setFailure(failureOf(e));
       if (sent < waiting.length) setPartly(EXPANDED_LABELS.notSent(sent, waiting.length));
@@ -118,6 +136,11 @@ export function ReviewActions(props: {
     }
   };
   const open = (start: WriteStart): void => {
+    if (start.mode === 'approve') {
+      toApprove.current = true;
+      redraw((n) => n + 1);
+      return;
+    }
     offered.current = start.text ?? '';
     setText(readSession(sessionId).unfinished[writeKey(start.mode)] ?? offered.current);
     setAsking(null);
@@ -129,6 +152,8 @@ export function ReviewActions(props: {
     if (writing !== null) keepUnfinished(sessionId, writeKey(writing), value === offered.current ? '' : value);
   };
   const needsText = !(writing === 'changes' && queued > 0);
+  const unnamed = writing === 'hand' && (UNNAMED.test(text) || !/@[\w.-]+/.test(text));
+  const refused = !cap(writing === 'changes' ? 'request_changes' : 'comment').allowed;
   const submit = (): void => {
     const mode = writing;
     if (mode === null) return;
@@ -160,9 +185,10 @@ export function ReviewActions(props: {
         <div class="write-panel" data-testid="write-panel" data-mode={writing} onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setWriting(null))}>
           <label for="write-text">{EXPANDED_LABELS.write[writing]}</label>
           {writing === 'changes' && <p class="muted">{queued > 0 ? EXPANDED_LABELS.changesWith(queued, EXPANDED_LABELS.seeComments) : EXPANDED_LABELS.changesAlone}</p>}
+          {unnamed && <p class="muted">{MOVE_LABELS.handHint}</p>}
           <textarea ref={area} id="write-text" rows={2} data-testid="write-text" value={text} onInput={(e) => type((e.currentTarget as HTMLTextAreaElement).value)} />
           <div class="row">
-            <button type="button" class="button primary" data-testid="write-send" disabled={busy || (needsText && text.trim() === '')} onClick={submit}>
+            <button type="button" class="button primary" data-testid="write-send" disabled={busy || refused || unnamed || (needsText && text.trim() === '')} onClick={submit}>
               {writing === 'changes' ? EXPANDED_LABELS.sendChanges(platformName) : EXPANDED_LABELS.sendComment(platformName)}
             </button>
             <button type="button" class="button" data-testid="write-cancel" onClick={() => setWriting(null)}>{REVIEW_LABELS.cancel}</button>

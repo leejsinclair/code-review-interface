@@ -6,8 +6,8 @@
 import { createPortal } from 'preact/compat';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { PullFacts, PullGroup, PullSummary, SessionSummary, Workspace } from '../../contracts/http.ts';
-import { approvePull, createSession, getConfig, getPlatforms, getWorkspace, listCachedPullGroups, listPullFacts, listPullGroups, listSessions, postReviewAction } from '../api.ts';
+import type { PullFacts, PullGroup, PullSummary, QueueMark, SessionSummary, Workspace } from '../../contracts/http.ts';
+import { approvePull, createSession, getConfig, getPlatforms, getWorkspace, listCachedPullGroups, listPullFacts, listPullGroups, listQueueMarks, listSessions, postReviewAction, setQueueMark } from '../api.ts';
 import { CircleCheck, Clock, ExternalLink, Play, Search, StepForward } from 'lucide-preact';
 import { failureOf, type ActionFailure } from '../components/action-notice.tsx';
 import { AsyncRegion } from '../components/async-region.tsx';
@@ -15,13 +15,14 @@ import { IconButton } from '../components/icon-button.tsx';
 import { SessionQueue } from '../components/session-queue.tsx';
 import { PullReview } from '../components/pull-review.tsx';
 import { toggleId, TriageList } from '../components/triage-list.tsx';
-import type { Decided } from '../components/review-actions.tsx';
+import { RowNotices, ShortcutList, Toast, type SnoozeChoice, type ToastState } from '../components/queue-moves.tsx';
+import type { Decided, WriteStart } from '../components/review-actions.tsx';
 import { sameCommit } from '../../core/commits.ts';
-import { ACTION_LABELS, DASHBOARD_LABELS, PR_FLAG_LABELS, QUEUE_SUMMARY_LABELS, TRIAGE_LABELS, homeEmptyState, openOnPlatform } from '../labels.ts';
+import { ACTION_LABELS, DASHBOARD_LABELS, MOVE_LABELS, PR_FLAG_LABELS, REVIEW_LABELS, QUEUE_SUMMARY_LABELS, TRIAGE_LABELS, homeEmptyState, openOnPlatform } from '../labels.ts';
 import { groupId, groupPullsByIssue } from '../state/issue-groups.ts';
 import { ageDays, isStale, STALE_DAYS } from '../state/pull-buckets.ts';
 import { buildQueue, pullKey } from '../state/review-queue.ts';
-import { buildTriage, holdUp, type HeldRow, type TriageRow, type WhoFilter } from '../state/triage.ts';
+import { buildTriage, holdUp, snoozeChoices, type HeldRow, type TriageRow, type WhoFilter } from '../state/triage.ts';
 import { readDashboard, writeDashboard } from '../state/view-state.ts';
 
 const open = (sessionId: string): void => {
@@ -122,7 +123,14 @@ export function HomeScreen() {
   const filterBox = useRef<HTMLInputElement>(null);
   /** What the open review does for a key. */
   const reviewKeys = useRef<Record<string, (() => void) | undefined>>({});
-  const now = useRef(Date.now()).current;
+  const [now, setNow] = useState(Date.now());
+  /** Where the reviewer put pull requests, by `pullKey` (spec 012). */
+  const [marks, setMarks] = useState<ReadonlyMap<string, QueueMark>>(new Map());
+  const [snoozing, setSnoozing] = useState<string | null>(null);
+  /** What the open row starts with, when a key or a row button asked for it. */
+  const [startWith, setStartWith] = useState<WriteStart | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const [showKeys, setShowKeys] = useState(false);
   const restored = useRef(false);
 
   const loadSessions = (): void => {
@@ -219,6 +227,10 @@ export function HomeScreen() {
       (config) => setProjectKeys(config?.issueTracker.projectKeys ?? []),
       () => undefined,
     );
+    listQueueMarks().then(
+      (list) => setMarks(new Map(list.map(({ repository: repo, number, ...mark }) => [pullKey(repo, number), mark]))),
+      () => setToast({ text: MOVE_LABELS.notRead }),
+    );
     // Display names (e.g. "Acme Git") for the external links; without them the platform id is shown.
     getPlatforms().then(
       (p) => setPlatformNames(Object.fromEntries(p.descriptors.map((d) => [d.id, d.displayName]))),
@@ -242,15 +254,20 @@ export function HomeScreen() {
       if (saved.current.scroll > 0) window.scrollTo(0, saved.current.scroll);
     }
   }, [groups]);
+  /** The one key handler, set on every draw so that it always sees the list as it is. */
+  const onKey = useRef<(e: KeyboardEvent) => void>(() => undefined);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || (e.target instanceof HTMLElement && e.target.matches('input, textarea, select'))) return;
-      e.preventDefault();
-      filterBox.current?.focus();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    const handle = (e: KeyboardEvent): void => onKey.current(e);
+    document.addEventListener('keydown', handle);
+    return () => document.removeEventListener('keydown', handle);
   }, []);
+  // A snooze ends by itself while Home is open.
+  useEffect(() => {
+    const next = Math.min(...[...marks.values()].flatMap((m) => (m.until === undefined || Date.parse(m.until) <= now ? [] : [Date.parse(m.until)])));
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(next - Date.now(), 2 ** 31 - 1) + 50);
+    return () => clearTimeout(timer);
+  }, [marks, now]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The last position seen while Home was showing: leaving the page shrinks it, so it is never read at unmount.
@@ -311,6 +328,8 @@ export function HomeScreen() {
       else next.delete(key);
       return next;
     });
+    // Decided: what was put aside is done with.
+    if (marks.has(key)) void putMark(pr, null);
     reloadSessions();
   };
   const onSessionChanged = (pr: PullSummary, sessionId: string, head: string | undefined): void => {
@@ -326,9 +345,102 @@ export function HomeScreen() {
     );
     // Finished here: the row closes, stays where it is and says so.
     if (decided.kind !== 'withdrawn' && row.tier !== 'info') close(row.pull);
+    const n = row.pull.number;
+    if (decided.kind === 'withdrawn') setToast({ text: MOVE_LABELS.toast.withdrew(n, pullPlatformName) });
+    else if (decided.kind === 'changes_requested') setToast({ text: MOVE_LABELS.toast.changes(n, pullPlatformName) });
+    else sayApproval({ ...row.pull, ...(decided.sessionId === undefined ? {} : { sessionId: decided.sessionId }), decisionCommit: decided.commit });
   };
+  const sayApproval = (pr: PullSummary): void =>
+    setToast({ text: MOVE_LABELS.toast.decided(pr.number, pullPlatformName, pr.decisionCommit ?? ''), action: { label: REVIEW_LABELS.withdraw, run: () => void withdraw(pr) } });
+
+  /** Keeps where the reviewer put it; true when it was kept. The list moves at once and moves back if it was not. */
+  const putMark = async (pr: PullSummary, mark: QueueMark | null): Promise<boolean> => {
+    const key = pullKey(pr.repository, pr.number);
+    const set = (value: QueueMark | null | undefined): void =>
+      setMarks((m) => {
+        const next = new Map(m);
+        if (value == null) next.delete(key);
+        else next.set(key, value);
+        return next;
+      });
+    const before = marks.get(key);
+    set(mark);
+    try {
+      await setQueueMark({ repository: pr.repository, prNumber: pr.number, mark });
+      return true;
+    } catch {
+      set(before);
+      setToast({ text: MOVE_LABELS.notSaved });
+      return false;
+    }
+  };
+  /** Puts a row somewhere else, closes it, says so, and offers the way back. */
+  const move = (row: TriageRow, place: Pick<QueueMark, 'place' | 'until'> | null, text: string): void => {
+    const { pull } = row;
+    const key = pullKey(pull.repository, pull.number);
+    const before = marks.get(key) ?? null;
+    const asked = before?.asked === undefined ? {} : { asked: before.asked };
+    const mark: QueueMark | null = place === null && before?.asked === undefined ? null : { headCommit: pull.headCommit ?? '', ...place, ...asked };
+    // The next row takes the focus, as this one leaves the list the reviewer is working through.
+    const stops = rowStops();
+    const at = stops.findIndex((s) => s.dataset['row'] === key);
+    const after = (stops[at + 1] ?? stops[at - 1])?.dataset['row'];
+    setSnoozing(null);
+    setHeld(null);
+    setStartWith(null);
+    void putMark(pull, mark).then((ok) => {
+      if (!ok) return;
+      setToast({
+        text,
+        action: {
+          label: MOVE_LABELS.undo,
+          run: () => {
+            setToast(null);
+            void putMark(pull, before);
+            focusRow(pull);
+          },
+        },
+      });
+    });
+    setTimeout(() => focusStop(after), 0);
+  };
+  const pick = (row: TriageRow, choice: SnoozeChoice): void =>
+    move(row, { place: 'snoozed', ...(choice.until === undefined ? {} : { until: choice.until }) }, MOVE_LABELS.toast.snoozed(row.pull.number, choice.label));
+  const back = (row: TriageRow): void => {
+    if (row.put !== undefined) move(row, null, MOVE_LABELS.toast.back(row.pull.number, row.put.from));
+  };
+  const raise = (row: TriageRow): void => move(row, { place: 'important' }, MOVE_LABELS.toast.moved(row.pull.number, 'important'));
+  const lower = (row: TriageRow): void => {
+    if (row.tier === 'info') return;
+    if (row.put?.how === 'up') return back(row);
+    const to = row.tier === 'important' ? 'info' : 'important';
+    move(row, { place: to }, MOVE_LABELS.toast.moved(row.pull.number, to));
+  };
+  /** Opens the row, if it is not, with one of its text panels or on its Approve button. */
+  const openWith = (row: TriageRow, start: WriteStart): void => {
+    setSnoozing(null);
+    if (openKey !== pullKey(row.pull.repository, row.pull.number)) toggleRow(row);
+    setStartWith(start);
+  };
+  const handOver = (row: TriageRow): void =>
+    openWith(row, { mode: 'hand', text: MOVE_LABELS.handText(row.reasons.filter((r) => r.rule !== 'T-MANUAL').map((r) => r.text).join(' ')).trim() });
+  /** The comment is posted: the row stays, and says whom it waits for. */
+  const onAsked = (row: TriageRow, mode: 'split' | 'hand', text: string): void => {
+    const who = /@([\w.-]*\w)/.exec(text)?.[1] ?? row.pull.author;
+    const before = marks.get(pullKey(row.pull.repository, row.pull.number));
+    const kept = before !== undefined && sameCommit(before.headCommit, row.pull.headCommit ?? '') ? before : { headCommit: row.pull.headCommit ?? '' };
+    void putMark(row.pull, { ...kept, asked: { for: mode, who } }).then((ok) => ok && setToast({ text: MOVE_LABELS.toast.asked(row.pull.number, who, mode === 'split') }));
+  };
+  const takeBack = (row: TriageRow): void => {
+    const { asked: _asked, ...rest } = marks.get(pullKey(row.pull.repository, row.pull.number)) ?? { headCommit: '' };
+    void putMark(row.pull, rest.place === undefined ? null : rest).then((ok) => ok && setToast({ text: MOVE_LABELS.toast.tookBack(row.pull.number) }));
+    focusRow(row.pull);
+  };
+
   const openKey = held === null ? null : pullKey(held.row.pull.repository, held.row.pull.number);
   const toggleRow = (row: TriageRow): void => {
+    setStartWith(null);
+    setSnoozing(null);
     if (openKey === pullKey(row.pull.repository, row.pull.number)) return close(row.pull);
     setHeld({ row, index: triage.tiers.find((t) => t.id === row.tier)?.rows.indexOf(row) ?? 0 });
     focusRow(row.pull);
@@ -336,6 +448,7 @@ export function HomeScreen() {
   /** Closing lets the row move; focus follows it, or goes to the list when it is out of sight. */
   function close(pull: PullSummary): void {
     setHeld(null);
+    setStartWith(null);
     focusRow(pull);
   }
   function focusRow(pull: PullSummary): void {
@@ -353,7 +466,10 @@ export function HomeScreen() {
     setQuickBusy((s) => new Set(s).add(key));
     setQuickFailures((m) => new Map([...m].filter(([k]) => k !== key)));
     try {
-      applyDecision(pr, await work(), keep);
+      const change = await work();
+      applyDecision(pr, change, keep);
+      if (keep) sayApproval({ ...pr, ...change });
+      else setToast({ text: MOVE_LABELS.toast.withdrew(pr.number, pullPlatformName) });
     } catch (e) {
       setQuickFailures((m) => new Map(m).set(key, failureOf(e)));
     } finally {
@@ -404,7 +520,7 @@ export function HomeScreen() {
   const factsByKey = new Map(Object.entries(facts).flatMap(([repo, list]) => (list ?? []).map((f) => [pullKey(repo, f.number), f] as const)));
   // Two platforms can both have an acme/widgets #1, and sessions of the one used before are kept.
   const platformSessions = workspace.state === 'loaded' ? sessionList.filter((s) => s.platform === workspace.value.platform) : [];
-  const triage = buildTriage(all, platformSessions, now, { facts: factsByKey, kept, held });
+  const triage = buildTriage(all, platformSessions, now, { facts: factsByKey, kept, held, marks });
   const placed = triage.tiers.flatMap((t) => t.rows);
   const isDone = (r: TriageRow): boolean => kept.has(pullKey(r.pull.repository, r.pull.number));
   /** Review work: not for information, and not finished here. */
@@ -437,6 +553,65 @@ export function HomeScreen() {
   // A failed or unlisted session is never behind a closed line.
   const showSessions = sessionsOpen || !byPriority || sessions.state === 'failed' || all.length === 0;
   const loaded = groups !== null && groups.length > 0;
+  const toggleInfo = (): void => {
+    const next = expandedTiers.includes('info') ? expandedTiers.filter((t) => t !== 'info') : [...expandedTiers, 'info'];
+    setExpandedTiers(next);
+    writeDashboard({ expandedTiers: next });
+  };
+
+  onKey.current = (e) => {
+    const target = e.target instanceof HTMLElement ? e.target : document.body;
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || target.matches('input, textarea, select, [contenteditable="true"]')) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const act = (run: () => void): void => {
+      e.preventDefault();
+      run();
+    };
+    if (k === '/') return act(() => filterBox.current?.focus());
+    if (k === '?') return act(() => setShowKeys(!showKeys));
+    if (!byPriority) return;
+    const inside = target.closest<HTMLElement>('[data-row]')?.dataset['row'];
+    const key = inside ?? (target === document.body ? openKey : null);
+    if (k === 'Escape') {
+      if (key === null) return;
+      if (snoozing !== null) return act(() => (setSnoozing(null), focusStop(snoozing)));
+      return openKey === key && held !== null ? act(() => close(held.row.pull)) : undefined;
+    }
+    // Arrows move only from a row's title, so the page still scrolls from everywhere else.
+    const down = k === 'j' || (k === 'ArrowDown' && target.matches('.triage-main, .triage-end'));
+    if (down || k === 'k' || (k === 'ArrowUp' && target.matches('.triage-main, .triage-end'))) {
+      const stops = rowStops(down);
+      const at = target.matches('.triage-end') ? stops.indexOf(target) : stops.findIndex((s) => s.dataset['row'] === key);
+      if (at >= 0) return act(() => focusStop(stops[at + (down ? 1 : -1)]));
+      // From the line after the quick approvals, K goes back to the last of them.
+      if (target.matches('.triage-end')) return act(() => focusStop(rowStops().filter((s) => target.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_PRECEDING).at(-1)));
+      return act(() => focusStop(stops[0]));
+    }
+    if (k === 'z') return toast?.action?.label === MOVE_LABELS.undo ? act(toast.action.run) : undefined;
+    if (k === 'i') return act(toggleInfo);
+    const row = key === null ? undefined : placed.find((r) => pullKey(r.pull.repository, r.pull.number) === key);
+    if (row === undefined) return;
+    const isOpen = openKey === key;
+    if (snoozing === key && /^[1-3]$/.test(k)) {
+      const choice = snoozeChoices(Date.now())[Number(k) - 1];
+      return choice === undefined ? undefined : act(() => pick(row, choice));
+    }
+    if (k === 'f') return act(() => void start(row.pull));
+    if (isDone(row) || (row.pull.approvedByMe === true && !row.newCommits)) return;
+    if (k === 'u') return row.put === undefined ? undefined : act(() => back(row));
+    if (k === 'd') return act(() => (isOpen ? reviewKeys.current['d']?.() : toggleRow(row)));
+    if (k === 'r') return act(() => openWith(row, { mode: 'changes' }));
+    if (k === 'm') return act(() => openWith(row, { mode: 'comment' }));
+    if (k === 'a') {
+      const direct = isOpen ? null : document.querySelector<HTMLElement>(`[data-row="${CSS.escape(key!)}"] [data-testid="quick-approve"]`);
+      return act(() => (direct === null ? openWith(row, { mode: 'approve' }) : direct.focus()));
+    }
+    if (isOpen && ['c', 'o', 'n', 'p', 'v'].includes(k)) return act(() => reviewKeys.current[k]?.());
+    if (row.tier === 'info') return;
+    if (k === 's') return act(() => setSnoozing(snoozing === key ? null : key));
+    if (k === 'h') return act(() => handOver(row));
+    if (k === 'l') return act(() => lower(row));
+  };
 
   return (
     <div class="home">
@@ -463,7 +638,11 @@ export function HomeScreen() {
             )}
           </span>
         )}
+        <button type="button" class="shortcuts-button" data-testid="shortcuts-button" aria-expanded={showKeys} aria-controls="shortcuts" onClick={() => setShowKeys(!showKeys)}>
+          {MOVE_LABELS.shortcuts}
+        </button>
       </HeaderSlot>
+      {showKeys && <ShortcutList />}
 
       <div class="home-headline">
         <h1 id="home-pulls" tabIndex={-1}>{all.length === 0 ? DASHBOARD_LABELS.openPullRequests : TRIAGE_LABELS.headline(needYou)}</h1>
@@ -603,7 +782,36 @@ export function HomeScreen() {
             platformLabel={pullPlatformLabel}
             open={openKey}
             onToggle={toggleRow}
-            expanded={(row) => <PullReview row={row} keys={reviewKeys} onAsked={() => undefined} platformName={pullPlatformName} onChanged={(id, head) => onSessionChanged(row.pull, id, head)} onDecided={(d) => onDecided(row, d)} />}
+            moves={{
+              snoozing,
+              onSnooze: (row) => setSnoozing(snoozing === pullKey(row.pull.repository, row.pull.number) ? null : pullKey(row.pull.repository, row.pull.number)),
+              onPick: pick,
+              onHand: handOver,
+              onBack: back,
+              onRaise: raise,
+            }}
+            expanded={(row) => (
+              <>
+                <RowNotices row={row} onTakeBack={() => takeBack(row)} />
+                <PullReview
+                  row={row}
+                  keys={reviewKeys}
+                  {...(startWith === null ? {} : { start: startWith })}
+                  onAsked={(mode, said) => onAsked(row, mode, said)}
+                  platformName={pullPlatformName}
+                  onChanged={(id, head) => onSessionChanged(row.pull, id, head)}
+                  onDecided={(d) => onDecided(row, d)}
+                  actions={row.tier !== 'info' && row.pull.approvedByMe !== true && (
+                    <>
+                      <button type="button" class="button" data-testid="open-hand" onClick={() => handOver(row)}>{MOVE_LABELS.hand} <kbd aria-hidden="true">H</kbd></button>
+                      <button type="button" class="button" data-testid="open-snooze" onClick={() => setSnoozing(snoozing === openKey ? null : openKey)}>{MOVE_LABELS.snooze} <kbd aria-hidden="true">S</kbd></button>
+                      <button type="button" class="button" data-testid="open-lower" onClick={() => lower(row)}>{MOVE_LABELS.lower[row.tier]} <kbd aria-hidden="true">L</kbd></button>
+                      {row.put?.how === 'down' && <button type="button" class="button" data-testid="open-back" onClick={() => back(row)}>{MOVE_LABELS.back(row.put.from)} <kbd aria-hidden="true">U</kbd></button>}
+                    </>
+                  )}
+                />
+              </>
+            )}
           />
         )}
         {!byPriority && issueGroups.map((g) => {
@@ -680,8 +888,20 @@ export function HomeScreen() {
         </AsyncRegion>
         )}
       </section>
+      <Toast toast={toast} onClose={() => setToast(null)} />
     </div>
   );
+}
+
+/** Every row's title in the order shown; going down, also the line that ends the quick approvals. */
+const rowStops = (withEnd = false): HTMLElement[] =>
+  [...document.querySelectorAll<HTMLElement>(`.triage [data-row]${withEnd ? ', .triage-end' : ''}`)];
+/** Moves the focus to a row, given as its element or its key. */
+function focusStop(stop: HTMLElement | string | undefined): void {
+  const at = typeof stop === 'string' ? document.querySelector<HTMLElement>(`[data-row="${CSS.escape(stop)}"]`) : stop;
+  const button = at?.matches('.triage-end') === true ? at : at?.querySelector<HTMLElement>('[id^="open-"]');
+  button?.focus();
+  button?.scrollIntoView({ block: 'nearest' });
 }
 
 /** Puts Home's filter and status in the app header, which is drawn first. */
