@@ -57,7 +57,8 @@ npm run test:gitlab
 
 `test:gitlab` runs `test/gitlab/*.test.ts`: both shared contract suites against
 the GitLab adapters, the full review lifecycle, paging, a git fetch over HTTP,
-invalid and revoked tokens, a renamed project, and recording mode. It takes a
+invalid and revoked tokens, a renamed project, recording mode, and the signals
+and decisions Home reads for a merge request. It takes a
 few minutes. Each file's cleanup waits up to 3 minutes, because GitLab removes
 a deleted user in a background job.
 
