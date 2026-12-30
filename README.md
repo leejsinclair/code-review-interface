@@ -26,7 +26,7 @@ Each row says why it is there, how much of it has to be read against 400 lines, 
 
 The same view works for hundreds of files. The path rules pick out the few that matter, files with exactly the same edit are listed as one set, and the list marks where 400 changed lines are reached. When the Must files alone are longer than that, you can ask the author for a split.
 
-![A merge request of 303 files open in its row: two Critical files to read first, the payment form beside its changed test, and the other 301 files closed](docs/screenshots/very-large.png)
+![A merge request of 303 files open in its row: two Critical files to read first, the payment form beside its changed test, and 300 others listed as one set with the same edit](docs/screenshots/very-large.png)
 
 ### Re-reviews
 

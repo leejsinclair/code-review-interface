@@ -1317,7 +1317,8 @@ a.icon-button { color: var(--accent); border-radius: 4px; }
 .triage-done { width: 124px; text-align: center; font-size: 13px; font-weight: 600; }
 .triage-hover { opacity: 0; }
 .triage-item:hover .triage-hover, .triage-item:focus-within .triage-hover, .triage-item[data-open="true"] .triage-hover { opacity: 1; }
-a.icon-button.triage-hover { color: var(--fg); }
+.icon-button.triage-hover { width: 32px; height: 32px; padding: 0; border: 0; background: transparent; color: var(--fg); }
+.icon-button.triage-hover:hover { background: var(--surface-muted); }
 @media (pointer: coarse) { .triage-hover { opacity: 1; } }
 .triage-more { width: 100%; padding: 10px 16px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; outline-offset: -3px; }
 .triage-item > .action-notice, .triage-item > [data-testid="quick-error"] { margin: 0 16px 12px; }
@@ -1329,9 +1330,9 @@ a.icon-button.triage-hover { color: var(--fg); }
 .triage-digest { flex: 1 1 300px; }
 .triage-info h3 { margin: 8px 0 2px; font-size: 13px; font-weight: 600; }
 .triage-info-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-height: 32px; }
-.triage-info-title { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }
+.triage-info-title { flex: 0 1 44%; min-width: 0; overflow-wrap: anywhere; }
 .triage-info-name { color: var(--fg); }
-.triage-info-row .triage-why { flex: 0 1 380px; }
+.triage-info-row .triage-why { flex: 1 1 260px; }
 @media (max-width: 1180px) {
   .triage-columns { display: none; }
 }
@@ -1340,6 +1341,7 @@ a.icon-button.triage-hover { color: var(--fg); }
   .triage-actions { flex: 1 1 234px; }
 }
 
+.triage-tier .triage-item:has(> .snooze-panel) .triage-row { background: transparent; }
 .triage-end { margin: 0; padding: 12px 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--fg-muted); outline-offset: -3px; }
 .triage-end:not(:focus) { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
 .snooze-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 16px 12px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-muted); color: var(--fg); font-size: 13px; }

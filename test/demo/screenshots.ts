@@ -196,6 +196,11 @@ async function main(): Promise<boolean> {
       }
       const page = await b.openPage(view.route(sessionId), { ...VIEWPORT, ...(view.height === undefined ? {} : { height: view.height }), colorScheme: COLOR_SCHEME, now });
       try {
+        // Home's rows move while their files are being read, so nothing is clicked before that.
+        if (view.route('') === '#/') {
+          await page.locator('[data-testid="quick-approve"]').first().waitFor({ timeout: READY_MS });
+          await page.locator('[data-testid="quick-reading"]').waitFor({ state: 'detached', timeout: READY_MS });
+        }
         for (const action of view.actions ?? []) {
           if ('fill' in action) await page.locator(action.fill).fill(action.text);
           else await page.locator(action.click).click();

@@ -518,11 +518,11 @@ export const views: readonly DemoView[] = [
     file: 'very-large.png',
     project: '',
     route: () => '#/',
-    actions: [{ click: `${LARGE_ROW} [data-testid="open-review"]` }, { click: `${LARGE_ROW} [data-testid="reading-file-src/checkout/payment-form.tsx"]` }],
+    actions: [{ click: `${LARGE_ROW} [data-testid="open-review"]` }, { click: `${LARGE_ROW} [data-testid="reading-file-src/checkout/payment-form.tsx"]` }, { click: `${LARGE_ROW} [data-testid="reading-could"] [aria-expanded="false"]` }],
     ready: `${LARGE_ROW}:has([data-testid="matching-test"] .review-lines) [data-testid="decision-approve"]:enabled`,
     clip: LARGE_ROW,
     ai: QUIET,
-    alt: 'A merge request of 303 files open in its row: two Critical files to read first, the payment form beside its changed test, and the other 301 files closed',
+    alt: 'A merge request of 303 files open in its row: two Critical files to read first, the payment form beside its changed test, and 300 others listed as one set with the same edit',
   },
   {
     name: 'approve-check',
