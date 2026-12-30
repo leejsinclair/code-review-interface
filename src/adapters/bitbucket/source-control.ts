@@ -4,7 +4,7 @@
 // fork for a fork PR, at the source branch (R10).
 
 import { decisionsAcross } from '../my-decisions.ts';
-import { answered, readSignals, worstCheck } from '../signals.ts';
+import { answered, readSignals, waitingFrom, worstCheck } from '../signals.ts';
 import { AdapterError, type AdapterDeps, type AdapterDescriptor, type SignInCheck } from '../../contracts/shared.ts';
 import type {
   ChangedFileInfo,
@@ -305,6 +305,22 @@ export function createBitbucketCloudSourceControl(deps: AdapterDeps): SourceCont
           if (Number((await raw).task_count ?? 0) > 0) return 'open';
           const open = (await comments()).some((c) => c.parent === undefined && c.deleted !== true && obj(c.inline).path !== undefined && (c.resolution === undefined || c.resolution === null));
           return open ? 'open' : 'none';
+        },
+        async waitingSince() {
+          const pull = await raw;
+          const author = str(obj(pull.author).account_id);
+          // Newest first. An update that carries another commit than the one before it is a push.
+          const updates = (await getPages(`${base}/pullrequests/${number}/activity?pagelen=50`)).map((a) => obj(a.update)).filter((u) => u.date !== undefined);
+          const commit = (u: Json | undefined): string => str(obj(obj(obj(u).source).commit).hash);
+          return waitingFrom(
+            [
+              { at: pull.created_on, by: author, starts: true },
+              ...updates.map((u, i) => ({ at: u.date, by: '', starts: (updates[i + 1] !== undefined && commit(u) !== commit(updates[i + 1])) || Array.isArray(obj(obj(u.changes).reviewers).added) })),
+              ...(await comments()).filter((c) => c.deleted !== true).map((c) => ({ at: c.created_on, by: str(obj(c.user).account_id) })),
+            ],
+            author,
+            (await whoAmI()).accountId,
+          );
         },
         async repliedToMe() {
           const kept = (await comments()).filter((c) => c.deleted !== true);

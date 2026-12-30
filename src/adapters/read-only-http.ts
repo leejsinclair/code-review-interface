@@ -1,7 +1,8 @@
 // The read-only HTTP layer every adapter call goes through (constitution VIII.3, FR-027, VO-039).
-// Any method but GET is refused before the network is touched; failures map to neutral AdapterError codes.
+// Any method but GET is refused before the network is touched; failures map to neutral AdapterError codes. The one
+// exception is `createReadOnlyQuery`: a fixed query document, which a query endpoint only takes by POST.
 
-import { AdapterError, type PlatformId, type ReadOnlyFetch } from '../contracts/shared.ts';
+import { AdapterError, type PlatformId, type ReadOnlyFetch, type ReadOnlyQuery } from '../contracts/shared.ts';
 import { memoGet, memoKey } from './request-memo.ts';
 
 /** The network fetch the layer wraps; injected so tests replay recorded fixtures. */
@@ -107,5 +108,31 @@ export function createReadOnlyFetch(options: ReadOnlyFetchOptions): ReadOnlyFetc
       return { body: await response.arrayBuffer(), status: response.status, statusText: response.statusText, headers: [...response.headers] };
     });
     return new Response(shared.body.slice(0), { status: shared.status, statusText: shared.statusText, headers: shared.headers });
+  };
+}
+
+/** A document with one `query` operation and nothing that could be run as a change. */
+const isQuery = (document: string): boolean => /^\s*query\b/.test(document) && !/\b(mutation|subscription)\b/i.test(document) && document.match(/\bquery\b/g)?.length === 1;
+
+/** Sends one read-only query. Redirects are refused: the credential goes to the address asked for and no other. */
+export function createReadOnlyQuery(options: ReadOnlyFetchOptions): ReadOnlyQuery {
+  const { platform, fetch: network } = options;
+  return async (url, document, variables, init) => {
+    if (!isQuery(document)) throw new ReadOnlyViolationError('A document that is not a single query');
+    let response: Response;
+    try {
+      response = await network(url, { method: 'POST', redirect: 'manual', headers: { ...init?.headers, 'content-type': 'application/json' }, body: JSON.stringify({ query: document, variables }) });
+    } catch (cause) {
+      throw new AdapterError('unavailable', platform, `${platform}: network request failed`, { cause });
+    }
+    const code = codeForStatus(response.status);
+    if (code !== null) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new AdapterError(code, platform, `${platform}: HTTP ${response.status}`);
+    }
+    const body = (await response.json()) as { data?: unknown; errors?: unknown };
+    // A query endpoint answers 200 with `errors` when it refuses part of the question.
+    if (Array.isArray(body.errors) && body.errors.length > 0) throw new AdapterError('unavailable', platform, `${platform}: the query was refused`);
+    return body.data;
   };
 }

@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { createBitbucketCloudSourceControl } from '../../src/adapters/bitbucket/source-control.ts';
 import { createGithubSourceControl } from '../../src/adapters/github/source-control.ts';
 import { createGitlabSourceControl } from '../../src/adapters/gitlab/source-control.ts';
+import { createReadOnlyQuery, ReadOnlyViolationError } from '../../src/adapters/read-only-http.ts';
+import { waitingFrom } from '../../src/adapters/signals.ts';
 import { AdapterError } from '../../src/contracts/shared.ts';
 
 const HEAD = 'a'.repeat(40);
@@ -102,4 +104,71 @@ test('a reply after my own words in an open thread is reported, on every platfor
   const on = { inline: { path: 'a.js' } };
   assert.equal((await bb([{ id: 1, user: { account_id: 'me' }, ...on }, { id: 2, user: { account_id: 'x' }, parent: { id: 1 }, ...on }])).repliedToMe, true);
   assert.equal((await bb([{ id: 1, user: { account_id: 'me' }, ...on, resolution: {} }, { id: 2, user: { account_id: 'x' }, parent: { id: 1 }, ...on }])).repliedToMe, undefined);
+});
+
+test('GitHub: one fixed query says which threads are resolved; without its answer they stay unclear', async () => {
+  const asked: unknown[] = [];
+  const read = (threads: unknown, comments: unknown[] = [{ id: 1 }]) =>
+    createGithubSourceControl({
+      ...(deps({ '/status': { total_count: 0 }, '/check-runs': { total_count: 0, check_runs: [] }, '/pulls/1/comments': comments, '/pulls/1/reviews': [], '/user': { login: 'lee' } }) as object),
+      query: async (url: string, document: string, variables: unknown) => {
+        asked.push([url, /^query\b/.test(document), variables]);
+        if (threads === null) throw new AdapterError('unauthorized', 'test');
+        return { repository: { pullRequest: { reviewThreads: threads } } };
+      },
+    } as never).reviewSignals(repo('github'), 1, HEAD);
+  const thread = (isResolved: boolean, ...logins: string[]) => ({ isResolved, comments: { nodes: logins.map((login) => ({ author: { login } })) } });
+  const page = (nodes: unknown[], hasNextPage = false) => ({ pageInfo: { hasNextPage }, nodes });
+  assert.equal((await read(page([thread(true, 'lee', 'ines')]))).threads, 'none');
+  assert.deepEqual(asked, [['https://api.github.com/graphql', true, { owner: 'acme', name: 'widgets', number: 1 }]], 'asked once');
+  assert.equal((await read(page([thread(true, 'lee', 'ines')]))).repliedToMe, undefined, 'a reply in a resolved thread is done with');
+  const open = await read(page([thread(false, 'lee', 'ines'), thread(true)]));
+  assert.deepEqual([open.threads, open.repliedToMe], ['open', true]);
+  assert.equal((await read(page([thread(true)], true))).threads, 'unclear', 'more threads than were read');
+  assert.equal((await read(null)).threads, 'unclear');
+  asked.length = 0;
+  assert.equal((await read(page([]), [])).threads, 'none');
+  assert.deepEqual(asked, [], 'nothing to ask about');
+});
+
+test('the query layer sends a query and refuses anything that could change something', async () => {
+  const sent: RequestInit[] = [];
+  let status = 200;
+  let body: unknown = { data: { ok: 1 } };
+  const query = createReadOnlyQuery({ platform: 'p', fetch: async (_url, init) => (sent.push(init!), new Response(JSON.stringify(body), { status })) });
+  assert.deepEqual(await query('https://x.test/q', 'query($n: Int!) { a(n: $n) }', { n: 1 }, { headers: { authorization: 'k' } }), { ok: 1 });
+  assert.deepEqual([sent[0]!.method, sent[0]!.redirect, sent[0]!.body], ['POST', 'manual', '{"query":"query($n: Int!) { a(n: $n) }","variables":{"n":1}}']);
+  for (const bad of ['mutation { a }', ' { a }', 'query A { a } mutation B { b }', 'query A { a } query B { b }', 'subscription { a }']) await assert.rejects(query('https://x.test/q', bad, {}), ReadOnlyViolationError, bad);
+  assert.equal(sent.length, 1);
+  body = { data: null, errors: [{ message: 'no' }] };
+  await assert.rejects(query('https://x.test/q', 'query { a }', {}), AdapterError);
+  status = 302;
+  await assert.rejects(query('https://x.test/q', 'query { a }', {}), AdapterError, 'a redirect is not followed');
+});
+
+test('waiting starts when the author last handed it over, and stops counting once the reviewer has answered', () => {
+  const day = (n: number): string => `2026-11-0${n}T10:00:00.000Z`;
+  const opened = { at: day(1), by: 'ines', starts: true };
+  assert.equal(waitingFrom([opened, { at: day(2), by: 'tom' }], 'ines', 'lee'), day(1), 'someone else speaking changes nothing');
+  assert.equal(waitingFrom([opened, { at: day(3), by: 'Ines' }], 'ines', 'lee'), day(3), 'the author replied');
+  assert.equal(waitingFrom([opened, { at: day(4), by: '', starts: true }, { at: day(2), by: 'lee' }], 'ines', 'lee'), day(4), 'a push after my comment');
+  assert.equal(waitingFrom([opened, { at: day(5), by: 'lee' }], 'ines', 'lee'), undefined, 'the author has to act now');
+  assert.equal(waitingFrom([{ at: 'nonsense', by: 'ines' }], 'ines', 'lee'), undefined);
+});
+
+test('each platform says when a pull request was handed over', async () => {
+  const [t1, t2, t3] = ['2026-11-01T10:00:00.000Z', '2026-11-02T10:00:00.000Z', '2026-11-03T10:00:00.000Z'];
+  const gh = await github({ '/user': { login: 'lee' }, '/pulls/1': { user: { login: 'ines' }, created_at: t1 }, '/issues/1/timeline': [{ event: 'review_requested', created_at: t2 }, { event: 'commented', user: { login: 'tom' }, created_at: t3 }] });
+  assert.equal(gh.waitingSince, t2);
+  const gl = createGitlabSourceControl(deps({
+    '/merge_requests/1': { sha: HEAD, head_pipeline: null, created_at: t1, author: { username: 'ines' } }, '/user': { username: 'lee' }, '/reviewers': [],
+    '/discussions': [{ notes: [{ system: true, body: 'added 2 commits\n\n* a', created_at: t3, author: { username: 'ines' } }] }, { notes: [{ body: 'hm', created_at: t2, author: { username: 'lee' } }] }],
+  }), { baseUrl: 'http://gitlab.test' } as never).reviewSignals(repo('gitlab'), 1, HEAD);
+  assert.equal((await gl).waitingSince, t3);
+  const update = (date: string, hash: string, extra: object = {}) => ({ update: { date, source: { commit: { hash } }, ...extra } });
+  const bb = createBitbucketCloudSourceControl(deps({
+    '/user': { account_id: 'me' }, '/pullrequests/1': { task_count: 0, participants: [], created_on: t1, author: { account_id: 'x' } }, '/statuses': { values: [] }, '/comments': { values: [] },
+    '/activity': { values: [update(t3, 'b'), update(t2, 'b'), update(t1, 'a')] },
+  })).reviewSignals(repo('bitbucket-cloud'), 1, HEAD);
+  assert.equal((await bb).waitingSince, t2, 'an edit of the title is not a push');
 });

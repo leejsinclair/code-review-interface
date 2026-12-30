@@ -97,7 +97,7 @@ export const TRIAGE_LABELS = {
   headline: (n: number): string => (n === 0 ? 'Nothing needs you right now' : n === 1 ? '1 needs you now' : `${n} need you now`),
   subline: (quick: number, important: number, info: number): string => `${quick} quick ${quick === 1 ? 'approval' : 'approvals'}, ${important} to plan for, ${info} for information`,
   noMatch: { urgent: 'Nothing urgent matches the filter.', quick: 'No quick approval matches the filter.', important: 'Nothing important matches the filter.', info: 'Nothing here.' },
-  columns: { need: 'To read', bar: 'Of 400 lines', asked: 'Requested from', quiet: 'Quiet', author: 'Author' },
+  columns: { need: 'To read', bar: 'Of 400 lines', asked: 'Requested from', waiting: 'Waiting', author: 'Author' },
   nothingFlagged: 'Nothing flagged',
   noRule: 'No rule matched',
   asked: { you: 'You', team: 'Nobody has started', started: 'Has started', nobody: 'Nobody', unknown: 'Not reported' },
@@ -111,8 +111,9 @@ export const TRIAGE_LABELS = {
   byPriority: 'Priority',
   byIssue: 'Issue',
   notClassified: 'Not classified',
-  late: 'Quiet for 2 working days or more',
-  quietTitle: 'Working days since the last activity',
+  late: 'Waited 2 working days or more',
+  waitTitle: 'Working time since the review was asked for, or the author last pushed or replied.',
+  quietTitle: 'Working time since the last activity. When it was handed over could not be read, or you have answered since.',
   labelsMissing: 'The platform reports no labels, so a pull request cannot be marked urgent for a security or compliance label.',
 } as const;
 

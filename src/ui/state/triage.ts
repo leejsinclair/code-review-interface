@@ -1,6 +1,7 @@
 // Home's priority tiers (specs/009-priority-tiers) and the quick approvals lane (specs/010-quick-approvals). Urgency says when to look; the risk class says how hard.
 // Pure rules over facts about the pull requests, each reported with the row it placed (constitution IV.1).
-// The clock measures how long a pull request has had no activity, never how long a person took (VII.1).
+// The waiting clock is about the pull request: working days since its author last handed it over. It names no one,
+// orders only the reviewer's own list, and is worked out on each read and never kept (VII.1).
 
 import { sameCommit } from '../../core/commits.ts';
 import { quickVerdict } from '../../core/quick-approval.ts';
@@ -19,9 +20,10 @@ export type TriageRow = {
   pull: PullSummary;
   tier: TierId;
   reasons: TriageReason[];
-  /** Working days since the last activity. */
-  quietDays: number;
-  /** Urgent only because it has been quiet too long; listed after the ones blocking something. */
+  /** Working days it has waited for a review, or since the last activity when `waitKnown` is false. */
+  waitDays: number;
+  waitKnown: boolean;
+  /** Urgent only because it has waited too long; listed after the ones blocking something. */
   late: boolean;
   newCommits: boolean;
   risk?: RiskClass;
@@ -70,7 +72,7 @@ export type Triage = {
   labelsMissing: boolean;
 };
 
-/** Working days without activity before a pull request becomes Urgent. */
+/** Working days waiting before a pull request becomes Urgent. */
 export const WAIT_LIMIT_DAYS = 2;
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -120,8 +122,11 @@ function placeRow(pr: PullSummary, session: SessionSummary | undefined, stackedO
   const moved = (seen: string | undefined): boolean => head !== '' && seen !== undefined && seen !== '' && !sameCommit(head, seen);
   // The reviewer's decision is their latest look when its commit is known; an older snapshot does not undo it.
   const newCommits = moved(pr.decisionCommit ?? session?.latestHeadCommit);
-  const quietDays = workingDaysBetween(Date.parse(pr.updatedAt), now);
   const facts = listed !== undefined && sameCommit(listed.headCommit, head) ? listed : undefined;
+  // The last activity is never earlier than the hand over, so without the clock nothing is called late too soon.
+  const since = facts?.signals?.waitingSince;
+  const waitDays = workingDaysBetween(Date.parse(since ?? pr.updatedAt), now);
+  const asked = askedOf(pr, facts);
   const opened = session !== undefined && sameCommit(session.latestHeadCommit, head);
   // A session knows more than the list (the AI's view, overrides), as long as it is about this commit.
   const risk = (opened ? session.highestRisk : undefined) ?? facts?.risk ?? session?.highestRisk;
@@ -130,11 +135,12 @@ function placeRow(pr: PullSummary, session: SessionSummary | undefined, stackedO
     pull: pr,
     tier,
     reasons,
-    quietDays,
+    waitDays,
+    waitKnown: since !== undefined,
     newCommits,
     late: tier === 'urgent' && !reasons.some((r) => BLOCKERS.has(r.rule)),
     builtOn: stackedOn.map((p) => p.number),
-    asked: askedOf(pr, facts),
+    asked,
     ...(toRead === undefined ? {} : { toRead }),
     ...(newCommits && facts?.since !== undefined ? { since: facts.since } : {}),
     ...(facts === undefined || facts.files === 0 ? {} : { size: { files: facts.files, lines: facts.linesAdded + facts.linesRemoved } }),
@@ -165,7 +171,10 @@ function placeRow(pr: PullSummary, session: SessionSummary | undefined, stackedO
   if (facts?.signals?.repliedToMe === true && stale) urgent.push({ rule: 'T-REPLY', text: `Your thread has a reply, and it has been quiet for more than ${STALE_DAYS} days.` });
   if (stackedOn.length > 0 && stale) {
     urgent.push({ rule: 'T-STACKED', text: `${stackedOn.map((p) => `#${p.number}`).join(', ')} ${stackedOn.length === 1 ? 'builds' : 'build'} on it, and it has been quiet for more than ${STALE_DAYS} days.` });
-  } else if (urgent.every((r) => r.rule !== 'T-REPLY') && quietDays >= WAIT_LIMIT_DAYS) urgent.push({ rule: 'T-WAIT', text: `No activity for ${Math.floor(quietDays)} working days.` });
+  } else if (urgent.every((r) => r.rule !== 'T-REPLY') && asked.who !== 'other' && waitDays >= WAIT_LIMIT_DAYS) {
+    // It pauses while someone else has the review.
+    urgent.push({ rule: 'T-WAIT', text: since === undefined ? `No activity for ${Math.floor(waitDays)} working days.` : `Waited ${Math.floor(waitDays)} working days for a review.` });
+  }
   if (urgent.length > 0) {
     // What makes it urgent comes first, then what the reviewer would want to know before opening it.
     if (newCommits) urgent.push({ rule: 'T-NEW', text: 'New commits arrived since you last looked.' });
@@ -228,7 +237,7 @@ export function snoozeChoices(now: number): { label: string; until?: string }[] 
   ];
 }
 
-/** Rules that say something is held up. A row that is only quiet is listed after these. */
+/** Rules that say something is held up. A row that has only waited is listed after these. */
 const BLOCKERS: ReadonlySet<TriageRule> = new Set(['T-RELEASE', 'T-SECURITY', 'T-STACKED', 'T-REPLY'] as const);
 const UNCLASSIFIED = 'Its files are not classified yet.';
 /** Names what it touches when a built-in rule says so, else the class alone. */
@@ -242,11 +251,11 @@ function riskReason(risk: RiskClass, facts?: PullFacts): TriageReason {
 const compare = (a: TriageRow, b: TriageRow): number => {
   if (a.late !== b.late) return a.late ? 1 : -1;
   const risk = RISK_ORDER[a.risk ?? 'unknown'] - RISK_ORDER[b.risk ?? 'unknown'];
-  const quiet = b.quietDays - a.quietDays;
-  return (a.late ? quiet || risk : risk || quiet) || a.pull.repository.localeCompare(b.pull.repository) || a.pull.number - b.pull.number;
+  const waited = b.waitDays - a.waitDays;
+  return (a.late ? waited || risk : risk || waited) || a.pull.repository.localeCompare(b.pull.repository) || a.pull.number - b.pull.number;
 };
 
-/** "20 min", "3 hours", "4 days": time without activity, weekends left out. */
+/** "20 min", "3 hours", "4 days": weekends left out. */
 export const waitText = (days: number): string => {
   if (days >= 1) return quietText(days);
   const minutes = Math.floor(days * 24 * 60);
@@ -256,7 +265,7 @@ export const waitText = (days: number): string => {
 
 /** The pull request that holds up the most others, for the line above the repositories. */
 export function holdUp(rows: readonly TriageRow[]): TriageRow | undefined {
-  return rows.filter((r) => r.tier !== 'info' && r.builtOn.length > 0).sort((a, b) => b.builtOn.length - a.builtOn.length || b.quietDays - a.quietDays)[0];
+  return rows.filter((r) => r.tier !== 'info' && r.builtOn.length > 0).sort((a, b) => b.builtOn.length - a.builtOn.length || b.waitDays - a.waitDays)[0];
 }
 
 /** `pulls` is every loaded open pull request: a filter is applied afterwards, so a stacked change is still seen. */
@@ -284,7 +293,7 @@ export function buildTriage(pulls: readonly PullSummary[], sessions: readonly Se
     open = { ...rest, reasons, pull: pr, newCommits: placed.newCommits, asked: placed.asked, ...(placed.handed === undefined ? {} : { handed: placed.handed }), ...(placed.toRead === undefined ? {} : { toRead: placed.toRead }), ...(placed.since === undefined ? {} : { since: placed.since }), ...(placed.risk === undefined ? {} : { risk: placed.risk }), ...(placed.quick === undefined ? {} : { quick: placed.quick }), mustOpen: placed.mustOpen === true };
     return [];
   });
-  /** Puts the open row back in its slot, on its own side of the "quiet" heading, however the others were sorted. */
+  /** Puts the open row back in its slot, on its own side of the "waited" heading, however the others were sorted. */
   const withOpen = (id: TierId, sorted: TriageRow[]): TriageRow[] => {
     if (open === undefined || held == null || open.tier !== id) return sorted;
     const onTime = sorted.filter((r) => !r.late).length;

@@ -1,10 +1,10 @@
 // GitHub source-control adapter over REST v3 (research R16, contracts/provider-contracts.md).
-// Every call is a GET through the read-only layer (VIII.3); the credential reaches a request only
+// Every call is a GET through the read-only layer, except one fixed query for resolved threads (VIII.3); the credential reaches a request only
 // through `authorize` (R6). A PR head, including a fork's, is fetched from the base repository's
 // `refs/pull/<n>/head` (R10).
 
 import { decisionsAcross } from '../my-decisions.ts';
-import { answered, readSignals, worstCheck } from '../signals.ts';
+import { answered, readSignals, waitingFrom, worstCheck } from '../signals.ts';
 import { AdapterError, type AdapterDeps, type AdapterDescriptor, type SignInCheck } from '../../contracts/shared.ts';
 import type {
   ChangedFileInfo,
@@ -158,6 +158,15 @@ function toComment(raw: Json): Comment {
 const STATUS_CHECK: Record<string, 'passed' | 'failed' | 'running'> = { success: 'passed', pending: 'running' };
 const RUN_CHECK: Record<string, 'passed' | 'ignored'> = { success: 'passed', neutral: 'ignored', skipped: 'ignored' };
 
+/** REST has no resolved flag on a review comment. Read only: one `query`, sent as it stands (VIII.3). */
+const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved comments(first: 100) { nodes { author { login } } } } }
+    }
+  }
+}`;
+
 const ALLOWED: ReviewCapability[keyof ReviewCapability] = { allowed: true };
 
 export function createGithubSourceControl(deps: AdapterDeps): SourceControlProvider {
@@ -266,6 +275,21 @@ export function createGithubSourceControl(deps: AdapterDeps): SourceControlProvi
       const commit = `${base}/commits/${encodeURIComponent(headCommit)}`;
       let read: Promise<Json[]> | undefined;
       const comments = (): Promise<Json[]> => (read ??= getPages(`${base}/pulls/${number}/comments?per_page=100`));
+      /** The authors of each unresolved thread, oldest first; null when only REST answers, which cannot tell. */
+      let asked: Promise<{ open: string[][]; all: boolean } | null> | undefined;
+      const unresolved = () =>
+        (asked ??= (async () => {
+          if (deps.query === undefined) return null;
+          const url = `${API}/graphql`;
+          const headers: Record<string, string> = {};
+          deps.authorize(new Request(url)).headers.forEach((value, name) => (headers[name] = value));
+          const [owner, name] = repo.id.split('/') as [string, string];
+          const data = await deps.query(url, THREADS_QUERY, { owner, name, number }, { headers }).catch(() => null);
+          const found = obj(obj(obj(obj(data).repository).pullRequest).reviewThreads);
+          if (!Array.isArray(found.nodes)) return null;
+          const open = (found.nodes as Json[]).filter((t) => t.isResolved !== true);
+          return { all: obj(found.pageInfo).hasNextPage !== true, open: open.map((t) => ((obj(t.comments).nodes as Json[] | undefined) ?? []).map((c) => str(obj(c.author).login))) };
+        })());
       return readSignals({
         async checks() {
           const runs = async (): Promise<Json[]> => {
@@ -285,11 +309,34 @@ export function createGithubSourceControl(deps: AdapterDeps): SourceControlProvi
             ...checkRuns.map((r) => (r.status !== 'completed' ? ('running' as const) : (RUN_CHECK[str(r.conclusion)] ?? ('failed' as const)))),
           ]);
         },
-        // REST has no resolved flag on a review comment (only GraphQL does, and reads here are GET only, VIII.3).
         async threads() {
-          return (await comments()).length === 0 ? 'none' : 'unclear';
+          if ((await comments()).length === 0) return 'none';
+          const known = await unresolved();
+          return known === null ? 'unclear' : known.open.length > 0 ? 'open' : known.all ? 'none' : 'unclear';
+        },
+        async waitingSince() {
+          const pull = obj(await getJson(`${base}/pulls/${number}`));
+          const timeline = await getPages(`${base}/issues/${number}/timeline?per_page=100`);
+          const author = str(obj(pull.user).login);
+          return waitingFrom(
+            [
+              { at: pull.created_at, by: author, starts: true },
+              // A push has no event of its own, so its commits' dates stand in for it.
+              ...timeline.map((e) => ({
+                at: e.event === 'committed' ? obj(e.committer).date : e.event === 'reviewed' ? e.submitted_at : e.created_at,
+                by: ['commented', 'reviewed'].includes(str(e.event)) ? str(obj(e.user ?? e.actor).login) : '',
+                starts: ['committed', 'head_ref_force_pushed', 'review_requested', 'ready_for_review'].includes(str(e.event)),
+              })),
+              ...(await comments()).map((c) => ({ at: c.created_at, by: str(obj(c.user).login) })),
+            ],
+            author,
+            await myLogin(),
+          );
         },
         async repliedToMe() {
+          if ((await comments()).length === 0) return false;
+          const known = await unresolved();
+          if (known !== null) return answered(known.open, await myLogin());
           const threads = new Map<string, string[]>();
           for (const c of await comments()) {
             const id = String(c.in_reply_to_id ?? c.id);

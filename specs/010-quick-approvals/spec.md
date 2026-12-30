@@ -42,10 +42,10 @@ A lead clears the small, mechanical pull requests first, one click each, without
 
 | Platform | Checks | Open threads | Change requests |
 |---|---|---|---|
-| GitHub | Commit statuses and check runs | Only whether there are review comments. The REST API does not say whether a thread is resolved, so any review comment keeps the pull request out | Each reviewer's latest review |
+| GitHub | Commit statuses and check runs | Review threads not resolved, by one fixed read-only query (constitution VIII.3, ADR 0004). When that query is refused, any review comment keeps the pull request out | Each reviewer's latest review |
 | GitLab | The merge request's head pipeline | Discussions that can be resolved and are not | The reviewers list |
 | Bitbucket Cloud | The head commit's build statuses | Inline comments not resolved, and open tasks | Participants |
 
-## Not in this slice
+## Added by later slices
 
-Keyboard shortcuts for the lane, and approving from the expanded view.
+Approving from the open row (`011-expanded-view`), and keys for the lane (`012-queue-actions`).

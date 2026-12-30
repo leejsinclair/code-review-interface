@@ -88,12 +88,21 @@ export function stagedActivity(inner: typeof fetch, now: number): typeof fetch {
     if (raw === null || typeof raw !== 'object' || !('source_branch' in raw)) return raw;
     const mr = raw as { source_branch: string; references?: { full?: string } };
     const days = quiet.get(`${(mr.references?.full ?? '').split('!')[0]}:${mr.source_branch}`);
-    return days === undefined ? raw : { ...mr, updated_at: at(days) };
+    return days === undefined ? raw : { ...mr, created_at: at(days), updated_at: at(days) };
+  };
+  /** The notes too: a push or a reply starts the waiting clock, and the seed made them all just now. */
+  const notes = (url: string, raw: unknown): unknown => {
+    const [, project, iid] = /\/projects\/([^/]+)\/merge_requests\/(\d+)\/discussions/.exec(url) ?? [];
+    const found = projects.find((p) => `${DEMO_GROUP}/${p.path}` === decodeURIComponent(project ?? ''))?.mergeRequests.find((m) => String(m.iid) === iid);
+    if (found === undefined || !Array.isArray(raw)) return raw;
+    return raw.map((d: { notes?: object[] }) => ({ ...d, notes: (d.notes ?? []).map((n) => ({ ...n, created_at: at(found.quietDays ?? 0) })) }));
   };
   return async (input, init) => {
     const response = await inner(input, init);
     const url = String(input instanceof Request ? input.url : input);
-    if (!response.ok || !/\/merge_requests(\/\d+)?(\?|$)/.test(url)) return response;
+    if (!response.ok) return response;
+    if (/\/discussions(\?|$)/.test(url)) return new Response(JSON.stringify(notes(url, await response.json())), { status: response.status, headers: response.headers });
+    if (!/\/merge_requests(\/\d+)?(\?|$)/.test(url)) return response;
     return new Response(JSON.stringify(dated(await response.json())), { status: response.status, headers: response.headers });
   };
 }

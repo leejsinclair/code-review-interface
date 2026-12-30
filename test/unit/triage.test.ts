@@ -54,6 +54,21 @@ test('T-WAIT: two working days without activity is Urgent whatever the risk, and
   assert.match(place([pull(1, quietSince(3))]).text, /No activity for 5 working days/);
 });
 
+test('T-WAIT: the clock starts at the hand over, not the last activity, and pauses while someone else has it', () => {
+  const placed = (pr: PullSummary, signals: object) => {
+    const f = { number: 1, headCommit: HEAD, files: 1, unmatched: 0, linesAdded: 1, linesRemoved: 0, rules: [], risk: 'elevated', signals: { checks: 'passed', threads: 'none', changesRequested: false, ...signals } } as unknown as PullFacts;
+    return buildTriage([pr], [], NOW, { facts: new Map([[pullKey('ws/a', 1), f]]) }).tiers.flatMap((t) => t.rows)[0]!;
+  };
+  const waitingSince = new Date(at(3)).toISOString();
+  const row = placed(pull(1), { waitingSince });
+  assert.deepEqual([row.tier, row.late, row.waitDays, row.waitKnown], ['urgent', true, 5, true], 'someone else commented today and it still waits');
+  assert.equal(row.reasons[0]!.text, 'Waited 5 working days for a review.');
+  assert.equal(placed(pull(1), { waitingSince, reviewing: ['dana'] }).tier, 'important');
+  assert.equal(placed(pull(1, { requestedFrom: { me: false, others: ['dana'], teams: [] } }), { waitingSince }).tier, 'important', 'asked of someone else');
+  assert.equal(placed(pull(1, { requestedFrom: { me: false, others: ['dana'], teams: ['core'] } }), { waitingSince }).tier, 'urgent', 'asked of my team');
+  assert.equal(placed(pull(1, quietSince(9)), {}).waitKnown, false);
+});
+
 test('T-RELEASE and T-SECURITY are Urgent at once', () => {
   for (const targetBranch of ['release/2.4', 'release-2.4', 'hotfix/login', 'releases/9', 'release']) assert.deepEqual(place([pull(1, { targetBranch })]).rules, ['T-RELEASE'], targetBranch);
   for (const targetBranch of ['main', 'released-notes', 'feature/release']) assert.equal(place([pull(1, { targetBranch })]).tier, 'important', targetBranch);

@@ -14,7 +14,7 @@ import { createGitlabIssuesTracker, GITLAB_ISSUES_DESCRIPTOR, GITLAB_ISSUES_ID }
 import { createGitlabSourceControlWriter } from './gitlab/source-control-writer.ts';
 import { createGitlabSourceControl, GITLAB_DESCRIPTOR, GITLAB_ID } from './gitlab/source-control.ts';
 import { createJiraCloudTracker, JIRA_CLOUD_DESCRIPTOR, JIRA_CLOUD_ID } from './jira/issues.ts';
-import { createReadOnlyFetch, type NetworkFetch } from './read-only-http.ts';
+import { createReadOnlyFetch, createReadOnlyQuery, type NetworkFetch } from './read-only-http.ts';
 
 /** What a tracker needs from the configuration. */
 export type TrackerSettings = { repository: RepoRef; site?: string; projectKeys?: readonly string[] };
@@ -88,7 +88,7 @@ export function descriptorOf(platform: PlatformId): AdapterDescriptor | undefine
 
 /** The read-only fetch for the platform plus its credential callback. */
 export function adapterDeps(platform: PlatformId, network: NetworkFetch, authorize: Authorize): AdapterDeps {
-  return { fetch: createReadOnlyFetch({ platform, fetch: network }), authorize };
+  return { fetch: createReadOnlyFetch({ platform, fetch: network }), authorize, query: createReadOnlyQuery({ platform, fetch: network }) };
 }
 
 export function createSourceControl(platform: PlatformId, deps: AdapterDeps, settings: SourceControlSettings): SourceControlProvider {

@@ -49,6 +49,11 @@ export type ListedDecision = { kind: ReviewDecision['kind']; commit?: string };
 export type ReviewSignals = {
   /** Every check on the head commit together; `none` when none ran. */
   checks: 'passed' | 'failed' | 'running' | 'none' | null;
+  /**
+   * When the author last handed it over: the latest of opening it, asking for a review, pushing and replying. Absent when
+   * it could not be read, or when the signed-in reviewer has spoken since. About the pull request, never kept (VII.1).
+   */
+  waitingSince?: string;
   /** `unclear`: there are review comments and the platform does not say whether they are resolved. */
   threads: 'none' | 'open' | 'unclear' | null;
   /** Any reviewer's current decision asks for changes. */

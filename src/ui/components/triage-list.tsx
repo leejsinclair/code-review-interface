@@ -196,8 +196,8 @@ function Row(props: RowProps & { row: TriageRow; lane: QuickLane }) {
             <span>{asked.text}</span>
             {asked.sub !== '' && <span class="triage-sub">{asked.sub}</span>}
           </span>
-          <time class="triage-quiet" dateTime={pr.updatedAt} title={`${TRIAGE_LABELS.quietTitle}. Last activity ${new Date(pr.updatedAt).toLocaleString()}`}>
-            {waitText(row.quietDays)}
+          <time class="triage-quiet" dateTime={pr.updatedAt} data-known={row.waitKnown ? 'true' : 'false'} title={`${row.waitKnown ? TRIAGE_LABELS.waitTitle : TRIAGE_LABELS.quietTitle} Last activity ${new Date(pr.updatedAt).toLocaleString()}`}>
+            {waitText(row.waitDays)}
           </time>
           <span class="triage-author" title={pr.author}>{pr.author}</span>
           <span class="triage-actions">
@@ -357,7 +357,7 @@ export function TriageList(
                 <span class="triage-need">{TRIAGE_LABELS.columns.need}</span>
                 <span class="triage-bar">{TRIAGE_LABELS.columns.bar}</span>
                 <span class="triage-asked">{TRIAGE_LABELS.columns.asked}</span>
-                <span class="triage-quiet">{TRIAGE_LABELS.columns.quiet}</span>
+                <span class="triage-quiet">{TRIAGE_LABELS.columns.waiting}</span>
                 <span class="triage-author">{TRIAGE_LABELS.columns.author}</span>
                 <span class="triage-actions" />
               </span>

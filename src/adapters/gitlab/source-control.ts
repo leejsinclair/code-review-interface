@@ -3,7 +3,7 @@
 // head, a fork's too, is fetched from the base project's `refs/merge-requests/<iid>/head`.
 
 import { decisionsAcross } from '../my-decisions.ts';
-import { answered, readSignals } from '../signals.ts';
+import { answered, readSignals, waitingFrom } from '../signals.ts';
 import type { AdapterDeps, AdapterDescriptor, SignInCheck } from '../../contracts/shared.ts';
 import { AdapterError } from '../../contracts/shared.ts';
 import type { Anchor, Comment, ReviewCapability, ReviewDecision } from '../../contracts/source-control-writer.ts';
@@ -299,6 +299,22 @@ export function createGitlabSourceControl(
         },
         async reviewing() {
           return (await reviewers()).filter((r) => r.state === 'review_started').map((r) => str(obj(r.user).username));
+        },
+        async waitingSince() {
+          const raw = obj(await api.json(mr(repo, number)));
+          const author = str(obj(raw.author).username);
+          const notes = (await discussions()).flatMap((d) => (Array.isArray(d.notes) ? (d.notes as Json[]) : []));
+          return waitingFrom(
+            [
+              { at: raw.created_at, by: author, starts: true },
+              ...notes.map((n) => {
+                const pushedOrAsked = n.system === true && /^(added \d+ (new )?commits?|requested review from|marked this merge request as \*\*ready)/.test(str(n.body));
+                return { at: n.created_at, by: n.system === true ? '' : str(obj(n.author).username), starts: pushedOrAsked };
+              }),
+            ],
+            author,
+            await myUsername(),
+          );
         },
         async repliedToMe() {
           const open = (await discussions()).map((d) => (Array.isArray(d.notes) ? (d.notes as Json[]) : []).filter((n) => n.system !== true)).filter((notes) => notes[0]?.resolved !== true);
