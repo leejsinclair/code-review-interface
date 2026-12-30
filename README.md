@@ -58,7 +58,7 @@ Approve, request changes or withdraw your decision from the Overview. On GitLab 
 
 ## Requirements
 
-- Node.js 24 or later
+- Node.js 26 or later (`nvm use` picks it up from `.nvmrc`)
 - git
 - Local clones of the repositories you review, all under one base folder
 - [Claude Code](https://claude.com/claude-code), installed and signed in, for summaries and questions. Without it the workbench still gathers context, and summaries and questions report the provider as unavailable.

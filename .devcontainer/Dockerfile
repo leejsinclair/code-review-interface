@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/devcontainers/typescript-node:24-bookworm
+FROM mcr.microsoft.com/devcontainers/typescript-node:26-bookworm
 
 ARG INSTALL_SONAR=false
 ARG SONAR_SCANNER_VERSION=6.2.1.4610

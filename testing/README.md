@@ -30,7 +30,7 @@ and consume usage; use only approved, non-sensitive test data.
 
 ## 1. Prepare and run the existing examples
 
-Run commands from the repository root with Node.js 24 or later and Git installed.
+Run commands from the repository root with Node.js 26 or later and Git installed.
 On a fresh checkout, install dependencies first:
 
 ```sh

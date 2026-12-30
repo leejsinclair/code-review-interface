@@ -6,7 +6,7 @@
   "license": "UNLICENSED",
   "private": true,
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "bin": {
     "prwb": "bin/prwb.mjs"
@@ -39,7 +39,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.12",
     "dompurify": "^3.4.17",
     "esbuild": "^0.25.0",
     "lucide-preact": "^1.70.0",

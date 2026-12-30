@@ -2,7 +2,7 @@
 
 ## What's in it
 
-- Node 24 (`engines.node >=24`), npm, TypeScript tooling from `npm ci`.
+- Node 26 (`engines.node >=26`), npm, TypeScript tooling from `npm ci`.
 - Claude Code CLI (the workbench's AI provider; `npm run test:live`).
 - Spec Kit `specify` 1.2.3 via `uv`, python3 for `.specify/events.py` and `specview.py`.
 - Playwright Chromium for `npm run test:ui`.
