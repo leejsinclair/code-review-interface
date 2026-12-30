@@ -64,6 +64,8 @@ test('an unavailable provider is a stated reason, and a failed provider check ca
   const { sessionId } = await b.bench.startSession();
   const page = await b.openPage(`#/sessions/${sessionId}/ask`);
   await page.getByLabel('Your question').fill('Hello');
+  // The button is on until the provider check answers.
+  await page.getByTestId('ask-unavailable-reason').waitFor();
   assert.equal(await page.getByTestId('ask-button').getAttribute('aria-disabled'), 'true');
   assert.match((await page.getByTestId('ask-unavailable-reason').textContent()) ?? '', /provider/i);
   await page.route('**/api/provider', (route) => route.abort());
