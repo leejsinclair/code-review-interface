@@ -43,6 +43,12 @@ export function captureSetup(env: Env): CaptureSetup {
   return { dir: get('PRWB_RECORD_FIXTURES'), secrets, aliases };
 }
 
+// The app loads `.env` itself, but only after this file has run: its tokens have to be known here to be redacted.
+try {
+  process.loadEnvFile('.env');
+} catch {
+  // No .env file: the tokens are in the environment.
+}
 const setup = captureSetup(process.env);
 const real = globalThis.fetch.bind(globalThis);
 globalThis.fetch = recordingFetch(real, setup) as typeof fetch;

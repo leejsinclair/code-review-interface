@@ -11,7 +11,7 @@ import type { RepoRef } from '../contracts/source-control.ts';
 import { discoverRepositories, type DiscoveredEntry } from '../repo/discovery.ts';
 import type { RepositoryManager } from '../repo/manager.ts';
 
-export type WorkspaceSettings = { baseFolder: string; platform: PlatformId; baseUrl?: string };
+export type WorkspaceSettings = { baseFolder: string; platform: PlatformId; baseUrl?: string; sshHost?: string };
 
 export type WorkspaceDeps = {
   manager: Pick<RepositoryManager, 'readRemotes'>;

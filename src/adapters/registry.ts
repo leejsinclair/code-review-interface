@@ -97,6 +97,17 @@ export function createSourceControl(platform: PlatformId, deps: AdapterDeps, set
   return entry.create(deps, settings);
 }
 
+/** Which repository a clone's remote is, on the workspace's platform; null when it is another host's. */
+export function remoteMatcher(workspace: { platform: PlatformId; baseUrl?: string; sshHost?: string }, network: NetworkFetch): (remote: string) => string | null {
+  const { platform, baseUrl, sshHost } = workspace;
+  const sourceControl = createSourceControl(platform, adapterDeps(platform, network, (request) => request), {
+    repository: { platform, id: '' },
+    ...(baseUrl === undefined ? {} : { baseUrl }),
+    ...(sshHost === undefined ? {} : { sshHost }),
+  });
+  return (remote) => sourceControl.repositoryForRemote(remote);
+}
+
 /** Writer deps, kept apart from `adapterDeps`: no read-only wrapper, the writer applies its own allowlist. */
 export function writerDeps(network: NetworkFetch, authorize: Authorize): WriterDeps {
   return { fetch: network, authorize };

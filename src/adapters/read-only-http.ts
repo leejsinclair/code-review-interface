@@ -107,7 +107,9 @@ export function createReadOnlyFetch(options: ReadOnlyFetchOptions): ReadOnlyFetc
       const response = await read(url, init);
       return { body: await response.arrayBuffer(), status: response.status, statusText: response.statusText, headers: [...response.headers] };
     });
-    return new Response(shared.body.slice(0), { status: shared.status, statusText: shared.statusText, headers: shared.headers });
+    // 204 and 205 may not carry a body, not even an empty one.
+    const body = shared.status === 204 || shared.status === 205 ? null : shared.body.slice(0);
+    return new Response(body, { status: shared.status, statusText: shared.statusText, headers: shared.headers });
   };
 }
 

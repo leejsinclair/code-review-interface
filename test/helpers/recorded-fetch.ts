@@ -147,7 +147,7 @@ function buildResponse(response: FixtureResponse): Response {
     }
   }
   // 204, 205 and 304 may not carry a body.
-  if (status === 204 || status === 205 || status === 304) body = null;
+  if (noBody(status)) body = null;
   return new Response(body, { status, statusText: response.statusText ?? '', headers });
 }
 
@@ -244,17 +244,32 @@ export type RecordingOptions = {
   aliases?: Readonly<Record<string, string>>;
 };
 
+const noBody = (status: number): boolean => status === 204 || status === 205 || status === 304;
+
+/** Replaces every real text, as written and percent-encoded, in one pass; the longest match wins. */
+function replacer(pairs: readonly (readonly [string, string])[]): (text: string) => string {
+  const by = new Map(pairs.flatMap(([real, to]) => [[encodeURIComponent(real), encodeURIComponent(to)], [real, to]] as const));
+  if (by.size === 0) return (text) => text;
+  const any = [...by.keys()].sort((a, b) => b.length - a.length).map((real) => real.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const pattern = new RegExp(any.join('|'), 'g');
+  return (text) => text.replace(pattern, (found) => by.get(found) ?? found);
+}
+
 export function recordingFetch<N extends Network>(network: N, options: RecordingOptions): N | Network {
   const dir = options.dir ?? process.env.PRWB_RECORD_FIXTURES;
   if (dir === undefined || dir === '') return network;
   mkdirSync(dir, { recursive: true });
   const secrets = options.secrets.filter((secret) => secret !== '');
-  const aliases = Object.entries(options.aliases ?? {})
-    .filter(([real]) => real !== '')
-    .sort((a, b) => b[0].length - a[0].length);
-  const scrub = (text: string): string => {
-    const clean = secrets.reduce((out, secret) => out.split(secret).join('[redacted]'), text);
-    return aliases.reduce((out, [real, placeholder]) => out.split(real).join(placeholder), clean);
+  const aliases = Object.entries(options.aliases ?? {}).filter(([real]) => real !== '');
+  const hidden = replacer(secrets.map((secret) => [secret, '[redacted]']));
+  // One pass over both, so a placeholder already put in is never matched again.
+  const scrub = replacer([...secrets.map((secret): [string, string] => [secret, '[redacted]']), ...aliases]);
+  /** Names are replaced in values only: a workspace called `user` is not the field `user`. */
+  const scrubJson = (value: unknown): unknown => {
+    if (typeof value === 'string') return scrub(value);
+    if (Array.isArray(value)) return value.map(scrubJson);
+    if (value === null || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.entries(value).map(([key, v]) => [hidden(key), scrubJson(v)]));
   };
   let count = 0;
 
@@ -267,18 +282,17 @@ export function recordingFetch<N extends Network>(network: N, options: Recording
       const value = response.headers.get(name);
       if (value !== null) headers[name] = scrub(value);
     }
-    const scrubbed = scrub(text);
-    let body: unknown = scrubbed;
-    if ((headers['content-type'] ?? '').includes('json') && scrubbed !== '') body = JSON.parse(scrubbed);
+    const isJson = (headers['content-type'] ?? '').includes('json') && text !== '';
+    const body = isJson ? scrubJson(JSON.parse(text)) : scrub(text);
     const accept = request.headers.get('accept');
     const entry: FixtureEntry = {
       request: { method: request.method, url: scrub(request.url), ...(accept !== null && accept !== '*/*' ? { headers: { accept } } : {}) },
       response: { status: response.status, headers, body },
     };
-    const path = new URL(request.url).pathname.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(-80);
+    const path = scrub(new URL(request.url).pathname).replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(-80);
     count += 1;
     writeFileSync(join(dir, `${String(count).padStart(4, '0')}-${request.method.toLowerCase()}-${path}.json`), `${JSON.stringify(entry, null, 2)}\n`);
-    return new Response(text, { status: response.status, statusText: response.statusText, headers: response.headers });
+    return new Response(noBody(response.status) ? null : text, { status: response.status, statusText: response.statusText, headers: response.headers });
   };
 }
 

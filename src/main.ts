@@ -11,7 +11,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { createAiProvider, registeredAiProviders } from './adapters/ai-registry.ts';
 import type { NetworkFetch } from './adapters/read-only-http.ts';
-import { adapterDeps, createIssueTracker, createSourceControl, registeredPlatforms, type TrackerSettings } from './adapters/registry.ts';
+import { adapterDeps, createIssueTracker, registeredPlatforms, remoteMatcher, type TrackerSettings } from './adapters/registry.ts';
 import { ensureAppData } from './appdata.ts';
 import { CONFIG_FILE_NAME, loadConfig, validateConfig } from './config.ts';
 import { createInterrogation } from './core/interrogation.ts';
@@ -91,14 +91,7 @@ export async function startWorkbench(options: WorkbenchOptions = {}): Promise<Ru
     appDataDir: paths.dir,
     // Open review pages re-read the session, so Refresh enables once the clone is found.
     onSettled: () => void events.broadcast('session', { reason: 'repository-availability' }),
-    matcherFor: ({ platform, baseUrl }) => {
-      const repository = { platform, id: '' };
-      const sourceControl = createSourceControl(platform, adapterDeps(platform, network, (request) => request), {
-        repository,
-        ...(baseUrl === undefined ? {} : { baseUrl }),
-      });
-      return (remote) => sourceControl.repositoryForRemote(remote);
-    },
+    matcherFor: (settings) => remoteMatcher(settings, network),
   });
   workspace.configure(configured === null ? null : configured.workspace);
   const environmentFor = async (repo: { platform: string; id: string }) => {
