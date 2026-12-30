@@ -238,8 +238,8 @@ test('Review focus shows the AI assessment in progress, then the result with pro
   const { sessionId } = await b.bench.startSession();
   const page = await b.openPage(`#/sessions/${sessionId}`);
   const notices = page.getByTestId('risk-notices');
-  await notices.waitFor();
-  assert.match((await notices.textContent()) ?? '', /AI assessment in progress/);
+  // The page can load in the moment between the snapshot and its AI run being queued, so wait for the state.
+  await expect(notices).toHaveText(/AI assessment in progress/);
   assert.equal(await notices.getAttribute('aria-live'), 'polite');
   assert.equal(await page.getByTestId('risk-list-elevated').count(), 0, 'the rule classes show first');
 
@@ -261,8 +261,8 @@ test('Review focus says the AI assessment is missing, with the reason, and the r
   const { sessionId } = await b.bench.startSession();
   const page = await b.openPage(`#/sessions/${sessionId}`);
   const notices = page.getByTestId('risk-notices');
-  await notices.getByText(/AI assessment missing/).waitFor();
-  assert.match((await notices.textContent()) ?? '', /failed to start/);
+  // Before its run is queued the assessment is missing for another reason, so wait for this one.
+  await expect(notices).toHaveText(/AI assessment missing.*failed to start/);
   assert.match((await page.getByTestId('risk-counts').textContent()) ?? '', /Normal 1/);
 });
 
