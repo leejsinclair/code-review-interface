@@ -120,8 +120,12 @@ test('GitLab review signals and own decisions', { ...gate, timeout: 600_000 }, a
     await signals('the clock to restart', (x) => after(x.waitingSince, before));
   });
 
-  await t.test('my approval is the only decision reported', async () => {
+  await t.test('only my own approval is reported as my decision', async () => {
     const numbers = [pull.number, forkPull.number];
+    // Another user's approval must not be taken for mine.
+    await admin.call('POST', `/projects/${project.platformId}/merge_requests/${forkPull.number}/approve`);
+    const { username } = await admin.call('GET', '/user');
+    await until(() => admin.approvedBy(project.platformId, forkPull.number, username), "the other user's approval");
     assert.deepEqual([...(await sc.myDecisions!(repo, numbers))], []);
     await asReviewer('/approve');
     const decisions = await until(async () => {
